@@ -31,7 +31,15 @@ class FeedActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var still: ImageView
     private lateinit var info: TextView
-    private lateinit var position: TextView
+    private lateinit var menu: TextView
+    private lateinit var png: TextView
+    private var live = true
+    private var currentClip = 0
+    private var hasUpdate = false
+    private val updates by lazy { Updates(this) { found ->
+        hasUpdate = found
+        menu.text = if (found) "MAJ" else "•••"
+    } }
     private lateinit var pause: TextView
     private lateinit var previous: TextView
     private lateinit var next: TextView
@@ -82,12 +90,6 @@ class FeedActivity : Activity() {
         }
         window.setDecorFitsSystemWindows(false)
         setContentView(root)
-        row().apply {
-            label("TikClip",1.3f,mint).textSize = 21f
-            position = label("",0.9f)
-            label("+ Lien",1f) { prompt() }
-            label("Stats",1f) { metrics() }
-        }
         val viewport = FrameLayout(this)
         root.addView(viewport,LinearLayout.LayoutParams(-1,0,1f))
         web = WebView(this).apply {
@@ -99,7 +101,17 @@ class FeedActivity : Activity() {
             settings.mediaPlaybackRequiresUserGesture = false
             webViewClient = object: WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, r: WebResourceRequest) =
-                    r.isForMainFrame || r.url.scheme != "https"
+                    r.url.scheme != "https" || (r.isForMainFrame &&
+                        (!live || r.url.host != "www.tiktok.com"))
+                override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) {
+                    if (live) {
+                        playing = false
+                        generation++
+                        frames.clear()
+                        currentClip = 0
+                        resumeFrames()
+                    }
+                }
             }
         }
         viewport.addView(web,-1,-1)
@@ -113,26 +125,45 @@ class FeedActivity : Activity() {
             gravity = Gravity.CENTER
             setTextColor(0xffbcc2d0.toInt())
             textSize = 13f
-            setOnClickListener { open(index) }
+            setOnClickListener { open(if (live) -1 else index) }
         }
         root.addView(info,-1,dp(32))
         row().apply {
             previous = label("−1",1f) { step(-1) }
             pause = label("Pause",1.8f,Color.BLACK) { toggle() }
             next = label("+1",1f) { step(1) }
-            label("PNG",1.35f,mint) { save() }
+            png = label("PNG",1.35f,mint) { save() }
+            menu = label("•••",1f,mint) { options() }
+            menu.contentDescription = "Menu et mises à jour"
         }
-        open(prefs.getInt("index",0).coerceIn(ids.indices))
+        open(-1)
+        updates.check(false)
         if (saved == null && intent.action == Intent.ACTION_SEND)
             addLinks(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
+    }
+
+    private fun options() {
+        val version = if (hasUpdate) "Mise à jour disponible" else "Mises à jour"
+        val choices = arrayOf("Pour toi · TikTok", "Ouvrir un lien TikTok", "Sélection de vidéos", "Performances et CSV", version)
+        AlertDialog.Builder(this).setTitle("TikClip  ${updates.version}")
+            .setItems(choices) { _, choice ->
+                when (choice) {
+                    0 -> open(-1)
+                    1 -> prompt()
+                    2 -> open(prefs.getInt("index",0).coerceIn(ids.indices))
+                    3 -> metrics()
+                    4 -> updates.check(true)
+                }
+            }.show()
     }
 
     private var down = 0f
     private var tracking = false
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        if (live || selected >= 0) return super.dispatchTouchEvent(e)
         if (e.actionMasked == MotionEvent.ACTION_DOWN) {
             down = e.y
-            tracking = down > (web.parent as View).top && down < info.top
+            tracking = down > (web.parent as View).top && down < (web.parent as View).bottom
         }
         if (tracking && e.actionMasked == MotionEvent.ACTION_UP && abs(down-e.y) > dp(64)) {
             val cancel = MotionEvent.obtain(e)
@@ -148,41 +179,53 @@ class FeedActivity : Activity() {
     private fun open(i: Int) {
         if (stats.video.isNotEmpty()) stats.log("leave")
         generation++
-        index = i
-        prefs.edit().putInt("index",i).apply()
-        stats.reset(ids[i])
+        live = i < 0
+        currentClip = 0
+        if (!live) {
+            index = i
+            prefs.edit().putInt("index",i).apply()
+        }
+        stats.reset(if (live) "feed" else ids[i])
         lastLog = 0
         lastState = -9
         playing = false
         frames.clear()
         resumeFrames()
-        position.text = "${i+1} / ${ids.size}"
+        info.visibility = View.VISIBLE
         info.text = "Chargement TikTok…   ↑   Vidéo suivante"
         web.stopLoading()
-        web.loadDataWithBaseURL("https://tikclip.invalid/",playerPage(ids[i]),"text/html","UTF-8",null)
+        if (live) web.loadUrl(FOR_YOU) else web.loadDataWithBaseURL("https://tikclip.invalid/",playerPage(ids[i]),"text/html","UTF-8",null)
     }
 
     private fun poll() {
         if (!active) return
+        if (selected >= 0) { ui.postDelayed(::poll, 250); return }
         val token = generation
-        web.evaluateJavascript("window.clipId === '${ids[index]}' ? window.state : -2") { value ->
+        web.evaluateJavascript(if (live) feedScript("poll") else "window.clipId === '${ids[index]}' ? window.state : -2") { value ->
             if (!active || generation != token || selected >= 0) return@evaluateJavascript
-            val state = value?.toIntOrNull() ?: -2
+            val result = value?.toIntOrNull() ?: -2
+            val state = if (live && result >= 10) result % 10 else result
+            if (live && result >= 10 && result / 10 != currentClip) {
+                if (currentClip != 0) {
+                    stats.log("leave")
+                    stats.reset("feed_${result/10}")
+                    lastLog = 0
+                }
+                generation++
+                currentClip = result / 10
+                lastState = -9
+                frames.clear()
+                pendingPause = false
+            }
             playing = state == 1
             if (state != lastState) {
                 lastState = state
                 if (playing && stats.first == null) stats.first = stats.elapsed()
                 stats.log("state_$state")
             }
-            info.text = when {
-                playing -> "En mémoire · ${frames.size} images    ↑   Suivante"
-                state == -3 -> "Vidéo indisponible · Toucher pour réessayer"
-                state == 2 -> "En pause dans TikTok"
-                state == 3 -> "Mise en mémoire tampon…"
-                stats.elapsed() > 12000 && state == -2 -> "Vérifier Android System WebView · Réessayer"
-                stats.elapsed() > 12000 -> "Lecture non détectée · Toucher pour réessayer"
-                else -> "TikTok   ·   Balayer vers le haut"
-            }
+            val unavailable = state == -3 || (state == -2 && stats.elapsed() > 12000)
+            info.visibility = if (unavailable) View.VISIBLE else View.GONE
+            if (unavailable) info.text = "Vidéo non détectée · Toucher pour réessayer"
             if (stats.elapsed() - lastLog > 5000) {
                 stats.log("sample")
                 lastLog = stats.elapsed()
@@ -229,7 +272,7 @@ class FeedActivity : Activity() {
         catch (_: IllegalArgumentException) { finish(PixelCopy.ERROR_SOURCE_INVALID) }
     }
 
-    private fun command(name: String) = web.evaluateJavascript("window.sendPlayer && sendPlayer('$name')",null)
+    private fun command(name: String) = web.evaluateJavascript(if (live) feedScript(name) else "window.sendPlayer && sendPlayer('$name')",null)
     private fun toggle() {
         if (selected >= 0) {
             resumeFrames()
@@ -237,7 +280,7 @@ class FeedActivity : Activity() {
             stats.log("resume")
         } else if (!pendingPause) {
             if (lastState == 2 && frames.isEmpty()) { command("play"); return }
-            if (stats.first == null && !playing) {
+            if (lastState < 0 || (stats.first == null && !playing)) {
                 command("play")
                 toast("Lance d’abord la vidéo TikTok")
                 return
@@ -255,6 +298,10 @@ class FeedActivity : Activity() {
         still.setImageDrawable(null)
         still.visibility = View.GONE
         pause.text = "Pause"
+        info.visibility = View.GONE
+        previous.visibility = View.GONE
+        next.visibility = View.GONE
+        png.visibility = View.GONE
         previous.isEnabled = false
         next.isEnabled = false
         previous.alpha = .35f
@@ -267,6 +314,10 @@ class FeedActivity : Activity() {
         still.setImageBitmap(frames[i].second)
         still.visibility = View.VISIBLE
         pause.text = "Lire"
+        info.visibility = View.VISIBLE
+        previous.visibility = View.VISIBLE
+        next.visibility = View.VISIBLE
+        png.visibility = View.VISIBLE
         previous.isEnabled = i > 0
         next.isEnabled = i < frames.lastIndex
         previous.alpha = if (previous.isEnabled) 1f else .35f
@@ -277,7 +328,7 @@ class FeedActivity : Activity() {
     private fun save() {
         if (selected < 0) { toast("Appuie sur Pause puis choisis une image"); return }
         val copy = frames[selected].second.copy(Bitmap.Config.ARGB_8888,false)
-        val name = "TikClip_${ids[index]}_${System.currentTimeMillis()}.png"
+        val name = "TikClip_${stats.video}_${System.currentTimeMillis()}.png"
         stats.log("png_request")
         worker.execute {
             val result = runCatching {
@@ -330,7 +381,7 @@ class FeedActivity : Activity() {
 
     private fun metrics() {
         stats.log("inspect")
-        AlertDialog.Builder(this).setTitle("Mesures · vidéo ${index+1}")
+        AlertDialog.Builder(this).setTitle("Performances · TikClip")
             .setMessage(stats.summary() + "\nTampon : ${frames.size} images\n\nLes copies correspondent à l’écran du lecteur, à une cadence cible de 20/s.")
             .setNegativeButton("Fermer",null)
             .setPositiveButton("Exporter CSV") { _,_ ->
@@ -360,6 +411,7 @@ class FeedActivity : Activity() {
         super.onResume()
         active = true
         web.onResume()
+        updates.resume()
         poll()
         tick()
     }
@@ -377,6 +429,7 @@ class FeedActivity : Activity() {
     }
     override fun onDestroy() {
         (web.parent as ViewGroup).removeView(web)
+        updates.close()
         web.destroy()
         worker.shutdownNow()
         super.onDestroy()

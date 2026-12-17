@@ -4,17 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TikClip — Tes vidéos, à ton rythme</title>
-  <meta name="description" content="TikClip réunit tes vidéos YouTube, tes Shorts et tes playlists locales dans une application Android. Découvre l’interface et télécharge l’APK signé.">
+  <meta name="description" content="Fais défiler le fil TikTok, mets la vidéo en pause et enregistre une image sur ton téléphone Android.">
   <meta name="theme-color" content="#f5f2fb">
   <meta property="og:title" content="TikClip — Tes vidéos, à ton rythme">
-  <meta property="og:description" content="Tes chaînes, tes Shorts et tes playlists dans une application Android.">
+  <meta property="og:description" content="Le fil TikTok et la capture PNG sur Android.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://tikclip.deloffre.fr/">
-  <meta property="og:image" content="https://tikclip.deloffre.fr/assets/accueil.webp">
+  <meta property="og:image" content="https://tikclip.deloffre.fr/assets/brand.svg">
   <link rel="canonical" href="https://tikclip.deloffre.fr/">
   <link rel="icon" href="assets/brand.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
-  <script defer src="site.js"></script>
 </head>
 <body id="top">
   <a class="skip" href="#contenu">Aller au contenu</a>
@@ -28,90 +27,28 @@
   </header>
 
   <main id="contenu">
-    <section class="hero wrap" aria-labelledby="titre">
-      <div class="hero-copy">
-        <h1 id="titre">Tes vidéos,<br><em>à ton rythme.</em></h1>
-        <p>Retrouve tes chaînes YouTube, explore les Shorts et range tes vidéos dans des playlists locales. Sur Android, avec ou sans compte Google.</p>
-        <div class="hero-actions">
-          <a class="button primary" href="https://tikclip.deloffre.fr/apk/latest.apk">Télécharger l’APK</a>
-          <a class="text-link" href="#application">Voir l’application</a>
-        </div>
-        <p class="requirement">Android 11 ou plus récent</p>
+    <section class="intro wrap" id="application">
+      <div>
+        <h1>Ton fil TikTok.<br><em>Ta capture.</em></h1>
+        <p>Balaye pour passer à la vidéo suivante. Mets en pause, reviens quelques images en arrière et garde celle qui t’intéresse.</p>
+        <a class="button" href="/apk/latest.apk">Télécharger TikClip pour Android</a>
+        <small>APK signé · Android 11 ou plus récent</small>
       </div>
-      <figure class="hero-stage" aria-label="Captures de l’accueil et des Shorts de TikClip">
-        <div class="stage-texture" aria-hidden="true"></div>
-        <div class="stage-orbit" aria-hidden="true"></div>
-        <div class="device hero-device hero-shorts" data-depth="-25">
-          <div class="device-shell"><img src="assets/shorts.webp" alt="Grille Shorts avec les modes Pour toi, Découverte et Abonnements" width="720" height="1520" fetchpriority="high"></div>
-        </div>
-        <div class="device hero-device hero-feed" data-depth="29">
-          <div class="device-shell"><img src="assets/accueil.webp" alt="Accueil de TikClip avec Reprendre la lecture et des vidéos YouTube" width="720" height="1520" fetchpriority="high"></div>
-        </div>
-      </figure>
+      <div class="art" aria-hidden="true"><img src="assets/brand.svg" alt="" width="210" height="210"></div>
     </section>
-
-    <section class="showcase wrap" id="application" aria-labelledby="app-title">
-      <div class="section-intro" data-reveal>
-        <h2 id="app-title">Une appli pour<br>tes envies du moment.</h2>
-        <p>Ouvre un écran pour voir comment TikClip organise tes vidéos et tes chaînes.</p>
-      </div>
-      <div class="preview-tabs" aria-label="Écrans de TikClip">
-        <a id="tab-accueil" href="#ecran-accueil">Accueil</a>
-        <a id="tab-shorts" href="#ecran-shorts">Shorts</a>
-        <a id="tab-groupes" href="#ecran-groupes">Groupes</a>
-        <a id="tab-playlists" href="#ecran-playlists">Playlists</a>
-      </div>
-      <div class="preview-panels">
-        <article class="preview-panel preview-home" id="ecran-accueil">
-          <div class="preview-media"><div class="device"><div class="device-shell"><img src="assets/accueil.webp" alt="Accueil de TikClip et raccourci Reprendre la lecture" width="720" height="1520" loading="lazy"></div></div></div>
-          <div class="preview-copy"><h3>Reprends là où tu en étais.</h3><p>Le fil mélange vidéos, Shorts et posts. Les aperçus démarrent sans son et tu peux rouvrir une vidéo depuis la position gardée sur ton téléphone.</p></div>
-        </article>
-        <article class="preview-panel preview-shorts" id="ecran-shorts">
-          <div class="preview-media"><div class="device"><div class="device-shell"><img src="assets/shorts.webp" alt="Grille des Shorts des chaînes suivies" width="720" height="1520" loading="lazy"></div></div></div>
-          <div class="preview-copy"><h3>Choisis ton fil de Shorts.</h3><p>Passe de <strong>Pour toi</strong> à <strong>Découverte</strong> pour varier les sujets, ou retrouve uniquement les Shorts des chaînes que tu suis dans <strong>Abonnements</strong>.</p></div>
-        </article>
-        <article class="preview-panel preview-groups" id="ecran-groupes">
-          <div class="preview-media"><div class="device"><div class="device-shell"><img src="assets/groupes.webp" alt="Groupe Tech et dernières publications des chaînes qui en font partie" width="720" height="1520" loading="lazy"></div></div></div>
-          <div class="preview-copy"><h3>Regroupe tes chaînes par thème.</h3><p>Crée un groupe pour la tech, la cuisine ou le voyage. Retrouve les dernières vidéos et les Shorts de ses chaînes, classés du plus récent au plus ancien.</p></div>
-        </article>
-        <article class="preview-panel preview-playlists" id="ecran-playlists">
-          <div class="preview-media"><div class="device"><div class="device-shell"><img src="assets/playlist.webp" alt="Une playlist locale avec des vidéos enregistrées et les actions Ajouter un lien et Modifier" width="720" height="1520" loading="lazy"></div></div></div>
-          <div class="preview-copy"><h3>Garde les vidéos que tu veux retrouver.</h3><p>Enregistre une vidéo dans <strong>À regarder plus tard</strong> ou dans une playlist locale. Renomme tes listes et change l’ordre des vidéos depuis l’onglet <strong>Vous</strong>.</p></div>
-        </article>
-      </div>
+    <section class="wrap" id="questions">
+      <h2>Utiliser TikClip</h2>
+      <details open><summary>Comment parcourir les vidéos ?</summary><p>TikClip ouvre le fil mobile « Pour toi » de TikTok. Balaye vers le haut ou vers le bas. Pour ouvrir une vidéo précise, utilise le menu ••• ou partage son lien depuis TikTok.</p></details>
+      <details><summary>Où sont mes captures ?</summary><p>Touche Pause puis −1 ou +1 pour parcourir les images récentes. Le bouton PNG enregistre la zone du lecteur dans Pictures/TikClip. Les commandes visibles de TikTok peuvent apparaître sur la capture.</p></details>
+      <details><summary>Comment mettre TikClip à jour ?</summary><p>Dans la version 0.1.0, ouvre Réglages puis Mises à jour. À partir de la version 0.2.0, ouvre le menu ••• puis Mises à jour. Android demande confirmation avant l’installation.</p></details>
+      <details><summary>Qui fournit les vidéos ?</summary><p>TikClip est une application indépendante. Le site de TikTok fournit les vidéos et peut afficher des demandes de consentement. Les captures et les mesures de performance restent sur le téléphone, sauf si tu les partages.</p></details>
     </section>
-
-    <section class="data-band" id="donnees" aria-labelledby="data-title">
-      <div class="wrap data-content" data-reveal>
-        <h2 id="data-title">Tes J’aime restent<br>sur ton téléphone.</h2>
-        <div><p>TikClip utilise tes préférences locales pour ajuster ses recommandations. Tes playlists et tes groupes sont aussi enregistrés sur l’appareil.</p><a class="text-link" href="https://github.com/leguigou/tikclip">Voir le code source</a></div>
-      </div>
-    </section>
-
-    <section class="questions wrap" id="questions" aria-labelledby="faq-title">
-      <h2 id="faq-title" data-reveal>Questions fréquentes.</h2>
-      <div class="faq-list">
-        <details><summary>Ai-je besoin d’un compte Google ?</summary><p>Tu peux suivre des chaînes dans TikClip et utiliser les playlists locales sans compte. La connexion Google est facultative et permet de retrouver tes abonnements YouTube.</p></details>
-        <details><summary>Comment installer TikClip sur Android ?</summary><p>Télécharge l’APK signé, ouvre-le sur ton téléphone, puis confirme l’installation. Android peut te demander d’autoriser l’installation depuis le navigateur utilisé pour le téléchargement.</p></details>
-        <details><summary>Comment recevoir les nouvelles versions ?</summary><p>Dans TikClip, ouvre <strong>Réglages → Mises à jour</strong>, puis touche <strong>Vérifier les mises à jour</strong>.</p></details>
-        <details><summary>Peut-on parcourir une vidéo image par image ?</summary><p>Dans <strong>Vous → Atelier image par image</strong>, ouvre une vidéo locale pour avancer ou reculer d’une image et enregistrer l’image choisie en PNG.</p></details>
-        <details><summary>Est-ce l’application officielle de YouTube ?</summary><p>TikClip est une application Android indépendante. Elle utilise des contenus publics de YouTube et propose un lecteur YouTube intégré.</p></details>
-      </div>
-    </section>
-
-    <section class="install wrap" id="installer" aria-labelledby="install-title">
-      <div class="install-panel" data-reveal>
-        <img src="assets/brand.svg" alt="" width="70" height="70">
-        <h2 id="install-title">TikClip sur ton Android.</h2>
-        <p>Installe la dernière version signée de l’application.</p>
-        <div><a class="button primary" href="https://tikclip.deloffre.fr/apk/latest.apk">Télécharger l’APK</a><a class="text-link" href="https://tikclip.deloffre.fr/apk/">Toutes les versions</a></div>
-      </div>
+    <section class="wrap" id="installer">
+      <h2>Installer TikClip</h2>
+      <p>Ouvre l’APK sur ton téléphone et confirme l’installation dans Android.</p>
+      <a class="button" href="/apk/latest.apk">Télécharger l’APK</a>
     </section>
   </main>
-
-  <footer class="footer wrap">
-    <a class="brand" href="#top"><img src="assets/brand.svg" alt="" width="34" height="34">TikClip</a>
-    <nav aria-label="Liens utiles"><a href="https://github.com/leguigou/tikclip">GitHub</a><a href="https://tikclip.deloffre.fr/apk/">Dépôt APK</a><a href="mailto:contact@deloffre.fr">Contact</a></nav>
-  </footer>
+  <footer class="wrap"><a href="/apk/">Toutes les versions</a><a href="https://github.com/leguigou/tikclip">GitHub</a></footer>
 </body>
 </html>
