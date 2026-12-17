@@ -44,6 +44,11 @@ class FeedActivity : Activity() {
     private lateinit var previous: TextView
     private lateinit var next: TextView
     private val frames = ArrayDeque<Pair<Long,Bitmap>>()
+    private lateinit var timeline: LinearLayout
+    private lateinit var position: TextView
+    private lateinit var controls: LinearLayout
+    private var sought: Bitmap? = null
+    private var seeking = false
     private var selected = -1
     private var index = 0
     private var generation = 0
@@ -125,10 +130,15 @@ class FeedActivity : Activity() {
             gravity = Gravity.CENTER
             setTextColor(0xffbcc2d0.toInt())
             textSize = 13f
-            setOnClickListener { open(if (live) -1 else index) }
+            setOnClickListener { if (selected < 0) open(if (live) -1 else index) }
         }
         root.addView(info,-1,dp(32))
-        row().apply {
+        timeline = row().apply {
+            label("−33 ms",1f,mint) { seek(-33) }
+            position = label("Vidéo",1.3f)
+            label("+33 ms",1f,mint) { seek(33) }
+        }
+        controls = row().apply {
             previous = label("−1",1f) { step(-1) }
             pause = label("Pause",1.8f,Color.BLACK) { toggle() }
             next = label("+1",1f) { step(1) }
@@ -160,6 +170,7 @@ class FeedActivity : Activity() {
     private var down = 0f
     private var tracking = false
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        if (seeking) return true
         if (live || selected >= 0) return super.dispatchTouchEvent(e)
         if (e.actionMasked == MotionEvent.ACTION_DOWN) {
             down = e.y
@@ -240,8 +251,8 @@ class FeedActivity : Activity() {
         ui.postDelayed(::tick, 50)
     }
 
-    private fun capture() {
-        if (web.width <= 0 || web.height <= 0) { pendingPause = false; return }
+    private fun capture(afterSeek: ((Bitmap?) -> Unit)? = null) {
+        if (web.width <= 0 || web.height <= 0) { pendingPause = false; afterSeek?.invoke(null); return }
         val point = IntArray(2)
         web.getLocationInWindow(point)
         val rect = Rect(point[0],point[1],point[0]+web.width,point[1]+web.height)
@@ -249,7 +260,7 @@ class FeedActivity : Activity() {
         val w = max(1,(web.width*scale).toInt())
         val h = max(1,(web.height*scale).toInt())
         val limit = min(60, 32*1024*1024 / (4*w*h))
-        val reused = if (frames.size >= limit) frames.removeFirst().second else null
+        val reused = if (afterSeek == null && frames.size >= limit) frames.removeFirst().second else null
         val bitmap = reused?.takeIf { it.width == w && it.height == h }
             ?: Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
         val token = generation
@@ -261,8 +272,12 @@ class FeedActivity : Activity() {
             if (result == PixelCopy.SUCCESS) {
                 stats.count++
                 stats.total += SystemClock.elapsedRealtime()-start
-                frames.addLast(start to bitmap)
+                if (afterSeek == null) frames.addLast(start to bitmap)
             } else stats.failures++
+            if (afterSeek != null) {
+                afterSeek(bitmap.takeIf { result == PixelCopy.SUCCESS })
+                return
+            }
             if (pendingPause) {
                 pendingPause = false
                 if (frames.isEmpty()) toast("Capture impossible") else showFrame(frames.lastIndex)
@@ -275,6 +290,7 @@ class FeedActivity : Activity() {
     private fun command(name: String) = web.evaluateJavascript(if (live) feedScript(name) else "window.sendPlayer && sendPlayer('$name')",null)
     private fun toggle() {
         if (selected >= 0) {
+            if (sought != null) frames.clear()
             resumeFrames()
             command("play")
             stats.log("resume")
@@ -294,6 +310,10 @@ class FeedActivity : Activity() {
 
     private fun resumeFrames() {
         selected = -1
+        sought = null
+        setSeeking(false)
+        timeline.visibility = View.GONE
+        position.text = "Vidéo"
         pendingPause = false
         still.setImageDrawable(null)
         still.visibility = View.GONE
@@ -308,10 +328,70 @@ class FeedActivity : Activity() {
         next.alpha = .35f
     }
 
-    private fun step(delta: Int) = showFrame((selected+delta).coerceIn(frames.indices))
+    private fun setSeeking(value: Boolean) {
+        seeking = value
+        for (bar in listOf(timeline, controls)) {
+            for (i in 0 until bar.childCount) bar.getChildAt(i).isEnabled = !value
+            bar.alpha = if (value) .55f else 1f
+        }
+    }
+
+    private fun seek(delta: Int) {
+        if (!live || selected < 0 || seeking || copying || !active) return
+        val token = ++generation
+        val clip = currentClip
+        val started = SystemClock.elapsedRealtime()
+        fun valid() = active && generation == token && seeking && currentClip == clip
+        fun finish(image: Bitmap?, ms: Long = -1) {
+            if (!valid()) return
+            setSeeking(false)
+            val elapsed = SystemClock.elapsedRealtime() - started
+            stats.log("seek_${delta}_${ms}_${elapsed}")
+            if (image == null) {
+                position.text = "Réessayer"
+                showFrame(selected)
+                toast("Position indisponible. Capture précédente conservée.")
+            } else {
+                sought = image
+                position.text = "$ms ms"
+                showFrame(frames.size)
+            }
+        }
+        fun checkPosition(target: Long) {
+            if (!valid()) return
+            web.evaluateJavascript(feedScript("position", clip)) { raw ->
+                if (!valid()) return@evaluateJavascript
+                val ms = raw?.toLongOrNull() ?: -2
+                when {
+                    ms == -2L -> finish(null)
+                    ms >= 0 && abs(ms - target) <= 2 -> {
+                        // Laisser le compositeur afficher la nouvelle position avant PixelCopy.
+                        web.postOnAnimation {
+                            web.postOnAnimation { if (valid()) capture { finish(it, ms) } }
+                        }
+                    }
+                    else -> ui.postDelayed({ checkPosition(target) }, 50)
+                }
+            }
+        }
+        setSeeking(true)
+        still.visibility = View.INVISIBLE
+        position.text = "…"
+        stats.log("seek_request_$delta")
+        ui.postDelayed({ if (valid()) finish(null) }, 4000)
+        web.evaluateJavascript(feedScript("seek", clip, delta)) { raw ->
+            if (!valid()) return@evaluateJavascript
+            val target = raw?.toLongOrNull()
+            if (target == null || target < 0) finish(null) else checkPosition(target)
+        }
+    }
+
+    private fun step(delta: Int) = showFrame(selected + delta)
+    private fun frame(i: Int) = if (i == frames.size) checkNotNull(sought) else frames[i].second
     private fun showFrame(i: Int) {
         selected = i
-        still.setImageBitmap(frames[i].second)
+        timeline.visibility = if (live) View.VISIBLE else View.GONE
+        still.setImageBitmap(frame(i))
         still.visibility = View.VISIBLE
         pause.text = "Lire"
         info.visibility = View.VISIBLE
@@ -319,15 +399,15 @@ class FeedActivity : Activity() {
         next.visibility = View.VISIBLE
         png.visibility = View.VISIBLE
         previous.isEnabled = i > 0
-        next.isEnabled = i < frames.lastIndex
+        next.isEnabled = i < frames.lastIndex || (i == frames.lastIndex && sought != null)
         previous.alpha = if (previous.isEnabled) 1f else .35f
         next.alpha = if (next.isEnabled) 1f else .35f
-        info.text = "Image ${i+1} / ${frames.size}    ·    ${frames[i].first-frames.last().first} ms"
+        info.text = if (i == frames.size) "Position du lecteur" else "Image ${i+1} / ${frames.size}    ·    ${frames[i].first-frames.last().first} ms"
     }
 
     private fun save() {
         if (selected < 0) { toast("Appuie sur Pause puis choisis une image"); return }
-        val copy = frames[selected].second.copy(Bitmap.Config.ARGB_8888,false)
+        val copy = frame(selected).copy(Bitmap.Config.ARGB_8888,false)
         val name = "TikClip_${stats.video}_${System.currentTimeMillis()}.png"
         stats.log("png_request")
         worker.execute {
@@ -416,6 +496,11 @@ class FeedActivity : Activity() {
         tick()
     }
     override fun onPause() {
+        if (seeking) {
+            setSeeking(false)
+            position.text = "Vidéo"
+            showFrame(selected)
+        }
         active = false
         playing = false
         pendingPause = false
