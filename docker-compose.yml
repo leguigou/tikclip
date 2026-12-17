@@ -1,0 +1,48 @@
+services:
+  tikclip:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: tikclip:1.0
+    pull_policy: build
+    restart: unless-stopped
+    environment:
+      - APP_NAME=TikClip
+      - BASE_URL=https://tikclip.deloffre.fr
+      - DATA_DIR=/data
+      - PORT=8080
+      - SITE_DIR=/site
+      - ADMIN_TOKEN=${ADMIN_TOKEN}
+      - APK_PUBLIC=1
+      - APK_KEEP=4
+      - APK_COOKIE=tikclip
+      - TZ=Europe/Paris
+    volumes:
+      - tikclip_data:/data
+    expose:
+      - "8080"
+    mem_limit: 128m
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=dokploy-network
+      - traefik.http.routers.tikclip-web.rule=Host(`tikclip.deloffre.fr`)
+      - traefik.http.routers.tikclip-web.entrypoints=web
+      - traefik.http.routers.tikclip-web.middlewares=redirect-to-https@file
+      - traefik.http.routers.tikclip-web.service=tikclip-web
+      - traefik.http.services.tikclip-web.loadbalancer.server.port=8080
+      - traefik.http.routers.tikclip-websecure.rule=Host(`tikclip.deloffre.fr`)
+      - traefik.http.routers.tikclip-websecure.entrypoints=websecure
+      - traefik.http.routers.tikclip-websecure.service=tikclip-websecure
+      - traefik.http.routers.tikclip-websecure.tls.certresolver=letsencrypt
+      - traefik.http.services.tikclip-websecure.loadbalancer.server.port=8080
+    networks:
+      - dokploy-network
+      - default
+
+volumes:
+  tikclip_data:
+    name: tikclip_data
+
+networks:
+  dokploy-network:
+    external: true

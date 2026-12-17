@@ -1,0 +1,183 @@
+name: Android TikClip
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      release: ${{ steps.mode.outputs.release }}
+      tag: ${{ steps.mode.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Publication : sur un tag vX.Y.Z, ou automatiquement quand main reçoit un versionName
+      # qui n’a pas encore de tag. Dans ce second cas, la release GitHub crée le tag.
+      - name: Choisir entre test et publication
+        id: mode
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^[[:space:]]*versionName = "([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' app/build.gradle.kts)
+          test -n "$version"
+          release=false
+          tag=""
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            release=true
+            tag="$GITHUB_REF_NAME"
+          elif [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" ]]; then
+            if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+              echo "La version $version est déjà publiée : compilation de test seulement."
+            else
+              release=true
+              tag="v$version"
+              echo "Nouvelle version $version sur main : publication de $tag."
+            fi
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Préparer le SDK Android
+        run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" || ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
+            sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          fi
+      - name: Compiler l’APK de débogage
+        if: steps.mode.outputs.release != 'true'
+        run: |
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+          mkdir -p out
+          cp app/build/outputs/apk/debug/app-debug.apk out/TikClip-debug.apk
+      - name: Compiler et signer l’APK de publication
+        if: steps.mode.outputs.release == 'true'
+        env:
+          RELEASE_TAG: ${{ steps.mode.outputs.tag }}
+          KEYSTORE_BASE64: ${{ secrets.TIKCLIP_RELEASE_KEYSTORE_BASE64 }}
+          TIKCLIP_RELEASE_STORE_PASSWORD: ${{ secrets.TIKCLIP_RELEASE_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_BASE64" && test -n "$TIKCLIP_RELEASE_STORE_PASSWORD"
+          umask 077
+          export TIKCLIP_RELEASE_KEYSTORE="$RUNNER_TEMP/tikclip-release.p12"
+          trap 'rm -f -- "$TIKCLIP_RELEASE_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$TIKCLIP_RELEASE_KEYSTORE"
+          unset KEYSTORE_BASE64
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
+          apk=app/build/outputs/apk/release/app-release.apk
+          package=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | sed -n '1p')
+          code=$(sed -nE "s/.*versionCode='([0-9]+)'.*/\1/p" <<< "$package")
+          version=$(sed -nE "s/.*versionName='([0-9]+\.[0-9]+\.[0-9]+)'.*/\1/p" <<< "$package")
+          if [[ -z "$code" || -z "$version" || "$RELEASE_TAG" != "v$version" ]]; then
+            echo "::error::Le tag doit correspondre à la version de l’APK (v$version)."
+            exit 1
+          fi
+          mkdir -p out
+          cp "$apk" "out/TikClip-$version.apk"
+          sha=$(sha256sum "$apk" | cut -d' ' -f1)
+          size=$(stat -c '%s' "$apk")
+          jq -n --arg version "$version" --argjson code "$code" --arg sha "$sha" --argjson size "$size" \
+            '{versionName: $version, versionCode: $code, sha256: $sha, size: $size}' > out/version.json
+      - name: Vérifier la signature de l’APK
+        run: |
+          for apk in out/*.apk; do
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tikclip-android
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    if: needs.build.outputs.release == 'true'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tikclip-android
+          path: out
+      - name: Publier l’APK sur le dépôt TikClip et GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+          APK_HUB_URL: ${{ vars.APK_HUB_URL }}
+          APK_HUB_TOKEN: ${{ secrets.APK_HUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          hub="${APK_HUB_URL%/}"
+          if [[ "$hub" != "https://tikclip.deloffre.fr" || -z "$APK_HUB_TOKEN" ]]; then
+            echo "::error::Vérifier APK_HUB_URL et APK_HUB_TOKEN dans les paramètres du dépôt."
+            exit 1
+          fi
+          version=$(jq -er '.versionName' out/version.json)
+          code=$(jq -er '.versionCode' out/version.json)
+          sha=$(jq -er '.sha256' out/version.json)
+          size=$(jq -er '.size' out/version.json)
+          asset="TikClip-$version.apk"
+          test "$RELEASE_TAG" = "v$version"
+          echo "$sha  out/$asset" | sha256sum --check
+
+          existing_release=false
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets > out/existing-release.json 2>/dev/null; then
+            jq -e --arg asset "$asset" --arg digest "sha256:$sha" \
+              '.assets | any(.name == $asset and .digest == $digest)' out/existing-release.json >/dev/null
+            existing_release=true
+          fi
+
+          curl -fsS --max-time 25 "$hub/health" | jq -e '.status == "ok"' >/dev/null
+          matches_depot() {
+            jq -e --arg version "$version" --argjson code "$code" --arg sha "$sha" \
+              --argjson size "$size" --arg url "$hub/apk/latest.apk" \
+              '.versionName == $version and .versionCode == $code and .sha256 == $sha and .size == $size and .apkUrl == $url'
+          }
+          status=$(curl -sS --max-time 25 -o out/current.json -w '%{http_code}' "$hub/apk/latest.json")
+          case "$status" in
+            200)
+              current_code=$(jq -er '.versionCode | select(type == "number" and . > 0 and . == floor)' out/current.json)
+              if (( current_code > code )); then
+                echo "::error::Une version plus récente est déjà disponible sur le dépôt APK."
+                exit 1
+              fi
+              if (( current_code == code )) && ! matches_depot < out/current.json; then
+                echo "::error::Le dépôt APK contient déjà d’autres octets pour ce numéro de version."
+                exit 1
+              fi
+              ;;
+            404) ;;
+            *) echo "::error::Impossible de lire la version du dépôt APK (HTTP $status)."; exit 1 ;;
+          esac
+          if [[ "$status" != "200" ]] || ! matches_depot < out/current.json; then
+            curl -fsS --connect-timeout 15 --max-time 120 --request POST --data-binary @"out/$asset" \
+              -H "X-Admin-Token: $APK_HUB_TOKEN" \
+              -H "X-Filename: tikclip-$version.apk" \
+              -H "X-Version: $version ($code)" \
+              -H "X-Note: $RELEASE_TAG · release GitHub" "$hub/apk/upload" > /dev/null
+          fi
+          curl -fsS --max-time 25 "$hub/apk/latest.json" | matches_depot >/dev/null
+          curl -fsS --max-time 120 "$hub/apk/latest.apk" -o out/depot.apk
+          echo "$sha  out/depot.apk" | sha256sum --check
+
+          if [[ "$existing_release" == false ]]; then
+            gh release create "$RELEASE_TAG" "out/$asset" --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "TikClip $version" --generate-notes
+          fi

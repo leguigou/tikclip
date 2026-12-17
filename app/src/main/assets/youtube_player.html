@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Connexions ouvertes d’avance : le lecteur YouTube démarre plus vite. -->
+  <link rel="preconnect" href="https://www.youtube.com">
+  <link rel="preconnect" href="https://i.ytimg.com">
+  <link rel="preconnect" href="https://www.google.com">
+  <style>html,body,iframe{border:0;margin:0;width:100%;height:100%;overflow:hidden;background:#000;display:block}</style>
+</head>
+<body>
+<script>
+  (function () {
+    var params = new URLSearchParams(window.location.search);
+    var id = params.get("video");
+    if (!/^[\w-]{11}$/.test(id || "")) return;
+    var preview = params.get("preview") === "1";
+    var startAt = Math.max(0, Number(params.get("start")) || 0);
+    var origin = window.location.origin;
+    var frame = document.createElement("iframe");
+    frame.id = "player";
+    frame.title = "Lecteur YouTube";
+    frame.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+    frame.allowFullscreen = !preview;
+    frame.referrerPolicy = "strict-origin-when-cross-origin";
+    frame.src = "https://www.youtube.com/embed/" + id +
+      "?enablejsapi=1&playsinline=1&rel=0&autoplay=" + (preview || startAt > 0 ? "0" : "1") +
+      (preview ? "&controls=0&fs=0" : "") + "&origin=" + encodeURIComponent(origin);
+    document.body.appendChild(frame);
+
+    var player;
+    var previewStarted = false;
+    var requestedTime = null;
+    var lastSeek = 0;
+    var watchTimer = null;
+    window.tikclipWatchEnabled = !preview;
+    function reportWatch(state) {
+      if (!window.tikclipWatchEnabled || !player) return;
+      try {
+        if (new URL(player.getVideoUrl()).searchParams.get("v") !== id) return;
+      } catch (_) {
+        return;
+      }
+      var position = player.getCurrentTime();
+      var duration = player.getDuration();
+      var rate = player.getPlaybackRate();
+      if ([position, duration, rate].every(Number.isFinite) && duration > 0) {
+        console.info("TikClipWatch:" + [state, position, duration, rate].join("|"));
+      }
+    }
+    function watchState(state) {
+      if (preview) return;
+      clearInterval(watchTimer);
+      if (state === YT.PlayerState.PLAYING) {
+        reportWatch("PLAYING");
+        watchTimer = setInterval(function () {
+          if (player.getPlayerState() === YT.PlayerState.PLAYING) reportWatch("SAMPLE");
+        }, 500);
+      } else {
+        reportWatch(state === YT.PlayerState.ENDED ? "ENDED" : "STOP");
+      }
+    }
+    window.tikclipPreviewProgress = function () {
+      if (!preview || !player || typeof player.getCurrentTime !== "function") return "";
+      var time = player.getCurrentTime(), duration = player.getDuration();
+      return isFinite(time) && isFinite(duration) && duration > 0 ? time + "|" + duration : "";
+    };
+    window.tikclipPreviewSeekTo = function (seconds) {
+      if (!preview || !player || typeof player.seekTo !== "function") return false;
+      player.seekTo(Math.max(0, seconds), true);
+      return true;
+    };
+    window.tikclipPreviewTime = function () {
+      if (!preview || !player || typeof player.getCurrentTime !== "function") return 0;
+      var time = player.getCurrentTime();
+      return isFinite(time) ? time : 0;
+    };
+    window.tikclipPreviewMute = function (muted) {
+      if (!preview || !player || typeof player.mute !== "function") return false;
+      if (muted) player.mute();
+      else player.unMute();
+      return true;
+    };
+    window.tikclipCaptions = function (enabled) {
+      if (!player || typeof player.loadModule !== "function" ||
+          typeof player.unloadModule !== "function") return false;
+      if (enabled) {
+        if (typeof player.getOption === "function") {
+          var tracks = player.getOption("captions", "tracklist");
+          if (Array.isArray(tracks) && tracks.length === 0) return false;
+        }
+        player.loadModule("captions");
+      } else {
+        player.unloadModule("captions");
+      }
+      return true;
+    };
+    window.tikclipPlaybackRates = function () {
+      if (!player || typeof player.getAvailablePlaybackRates !== "function" ||
+          typeof player.getPlaybackRate !== "function") return [];
+      return [player.getPlaybackRate()].concat(player.getAvailablePlaybackRates());
+    };
+    window.tikclipSetPlaybackRate = function (rate) {
+      if (player && typeof player.setPlaybackRate === "function") player.setPlaybackRate(rate);
+    };
+    window.tikclipSeek = function (seconds) {
+      if (!player || typeof player.getPlayerState !== "function" || player.getPlayerState() !== YT.PlayerState.PAUSED) return;
+      var currentTime = player.getCurrentTime();
+      var duration = player.getDuration();
+      if (!isFinite(currentTime) || !isFinite(duration) || duration <= 0) return;
+      var now = Date.now();
+      var base = requestedTime !== null && now - lastSeek < 1000 && Math.abs(requestedTime - currentTime) < 3
+        ? requestedTime : currentTime;
+      requestedTime = Math.max(0, Math.min(duration, base + seconds));
+      lastSeek = now;
+      player.seekTo(requestedTime, true);
+    };
+    window.tikclipPause = function () {
+      if (player && typeof player.getPlayerState === "function" && player.getPlayerState() === YT.PlayerState.PLAYING) {
+        player.pauseVideo();
+      }
+    };
+    window.onYouTubeIframeAPIReady = function () {
+      player = new YT.Player("player", { events: {
+        onReady: function (event) {
+          if (preview) {
+            event.target.mute();
+            event.target.playVideo();
+          } else if (startAt > 0) {
+            event.target.loadVideoById({videoId: id, startSeconds: startAt});
+          }
+        },
+        onStateChange: function (event) {
+          watchState(event.data);
+          if (preview) {
+            if (event.data === YT.PlayerState.PLAYING) {
+              if (!previewStarted) {
+                previewStarted = true;
+                window.tikclipCaptions(false);
+              }
+              console.info("TikClipPlayback:previewStarted");
+            }
+            else if (event.data === YT.PlayerState.ENDED) console.info("TikClipPlayback:previewEnded");
+          }
+          if (event.data === YT.PlayerState.PAUSED) {
+            console.info("TikClipPlayback:paused");
+          } else if (event.data !== YT.PlayerState.BUFFERING) {
+            requestedTime = null;
+            console.info("TikClipPlayback:other");
+          }
+        },
+        onError: function () { console.info("TikClipPlayback:unavailable"); },
+        onAutoplayBlocked: function () { if (preview) console.info("TikClipPlayback:unavailable"); }
+      }});
+    };
+    var api = document.createElement("script");
+    api.src = "https://www.youtube.com/iframe_api";
+    api.onerror = function () { console.info("TikClipPlayback:unavailable"); };
+    document.head.appendChild(api);
+  }());
+</script>
+</body>
+</html>

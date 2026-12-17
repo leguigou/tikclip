@@ -1,0 +1,275 @@
+package fr.tikclip
+
+import android.os.Handler
+import android.os.Looper
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import org.schabi.newpipe.extractor.stream.StreamInfo
+
+/**
+ * Lecteur « flux direct » : récupère les fichiers audio et vidéo de YouTube avec NewPipeExtractor et les lit
+ * avec ExoPlayer (Media3). Permet le picture-in-picture et le choix de la qualité. En cas d’échec (YouTube bloque,
+ * format illisible…), [onFailure] est appelé et l’appli revient au lecteur YouTube intégré.
+ */
+@OptIn(UnstableApi::class)
+internal class DirectPlayer(
+    private val a: MainActivity,
+    private val video: Video,
+    private val startAt: Double,
+    private val maxHeight: Int,
+    private val onFailure: (String) -> Unit,
+    /** Position de lecture toutes les secondes, au format attendu par le suivi de visionnage. */
+    private val onTick: (String) -> Unit,
+    private val onRelated: (List<Video>) -> Unit,
+    /** Lecture classique (commandes ExoPlayer), Short (plein écran, en boucle, sans commandes) ou aperçu du fil (muet). */
+    private val mode: Mode = Mode.WATCH,
+    /** Première image affichée. */
+    private val onStarted: () -> Unit = {},
+    private val onInfo: (StreamInfo) -> Unit = {},
+    private val onEnded: () -> Unit = {},
+    /** Lecture ou pause (outils image par image, geste de glissement). */
+    private val onPlayingChanged: (Boolean) -> Unit = {},
+    private val shortPreload: ShortPreload? = null,
+    private val prepared: DirectMedia? = null,
+    private val selectedAt: Long? = null
+) {
+    enum class Mode { WATCH, SHORT, PREVIEW }
+
+    private val mediaFactory = DirectMediaFactory(a.applicationContext, maxHeight)
+    val exo: ExoPlayer = (shortPreload?.player() ?: ExoPlayer.Builder(a)
+        .setLoadControl(directLoadControl(mode != Mode.PREVIEW)).build()).apply {
+        if (mode == Mode.SHORT) repeatMode = Player.REPEAT_MODE_ONE
+        if (mode == Mode.PREVIEW) volume = 0f
+    }
+    val view: PlayerView = PlayerView(a).apply {
+        player = exo
+        setShowNextButton(false)
+        setShowPreviousButton(false)
+        keepScreenOn = mode != Mode.PREVIEW
+        // Pas d’apparition automatique des commandes (et du voile noir) à chaque recherche image par image.
+        controllerAutoShow = false
+        setBackgroundColor(android.graphics.Color.BLACK)
+        if (mode != Mode.WATCH) {
+            useController = false
+            setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        }
+        if (mode == Mode.PREVIEW) setBackgroundColor(android.graphics.Color.TRANSPARENT)
+    }
+    var muted: Boolean
+        get() = exo.volume == 0f
+        set(value) { if (!released) exo.volume = if (value) 0f else 1f }
+    private val frames = if (mode == Mode.PREVIEW) null else PausedFrames(exo, view)
+    val position: Double get() = if (released) 0.0 else frames?.selectedPosition ?: (exo.currentPosition / 1000.0)
+    val duration: Double get() = if (released || exo.duration <= 0) 0.0 else exo.duration / 1000.0
+    var speed: Float
+        get() = exo.playbackParameters.speed
+        set(value) { if (!released) exo.setPlaybackSpeed(value) }
+    /** Sous-titres YouTube trouvés (manuels de préférence, en français si possible, sinon automatiques). */
+    var captionsAvailable = false
+        private set
+    private var captionsLanguage: String? = null
+    private var info: StreamInfo? = null
+    /** Piste de sous-titres jointe à la lecture : d’emblée pour les vidéos, à la demande ailleurs (elle retarde le démarrage). */
+    private var withSubtitles = mode == Mode.WATCH
+    var captions: Boolean = false
+        set(value) {
+            field = value
+            if (released) return
+            // Shorts et aperçus : le fichier de sous-titres n’est téléchargé qu’à la première demande.
+            val stream = info
+            if (value && !withSubtitles && captionsAvailable && stream != null) {
+                withSubtitles = true
+                val position = (this.position * 1000).toLong()
+                val playing = exo.playWhenReady
+                frames?.clearSelection()
+                runCatching { exo.setMediaSource(mediaFactory.build(stream, withSubtitles = true).source, position); exo.prepare(); exo.playWhenReady = playing }
+                // La reconstruction remet les sous-titres à « coupés » : on rétablit la demande.
+                field = value
+            }
+            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !value)
+                .setPreferredTextLanguage(captionsLanguage)
+                .build()
+        }
+    /** Le pas de lecture s’appuie sur les horodatages du décodeur. */
+    /** Prêt pour un nouveau pas d’image (le précédent est affiché). */
+    val stepIdle: Boolean get() = frames?.idle ?: true
+    fun step(frames: Int) {
+        if (released || frames == 0) return
+        exo.pause()
+        view.hideController()
+        this.frames?.step(frames)
+    }
+    fun seekTo(seconds: Double) {
+        if (released) return
+        val ms = (seconds.coerceAtLeast(0.0) * 1000).toLong()
+        if (frames != null) frames.seekPosition(ms) else {
+            exo.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
+            exo.seekTo(ms)
+        }
+    }
+    /** Pendant un glissement sur la barre : saut rapide à l’image clé la plus proche, pour voir défiler la vidéo. */
+    fun scrub(seconds: Double) {
+        if (released) return
+        frames?.clearSelection()
+        exo.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
+        exo.seekTo((seconds.coerceAtLeast(0.0) * 1000).toLong())
+    }
+    private val handler = Handler(Looper.getMainLooper())
+    private var released = false
+    private var failed = false
+    var quality: String = ""
+        private set
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            if (released) return
+            val duration = exo.duration
+            if (duration > 0) {
+                val state = when {
+                    exo.playbackState == Player.STATE_ENDED -> "ENDED"
+                    exo.isPlaying -> "PLAYING"
+                    else -> "STOP"
+                }
+                onTick("$state|$position|${duration / 1000.0}|${exo.playbackParameters.speed}")
+            }
+            handler.postDelayed(this, 1000)
+        }
+    }
+
+    init {
+        frames?.let { window ->
+            exo.setVideoFrameMetadataListener { timestampUs, releaseTimeNs, _, _ ->
+                window.observeFrame(timestampUs, releaseTimeNs)
+            }
+        }
+        exo.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) = fail("Lecture directe impossible (${error.errorCodeName}).")
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                a.updatePictureInPicture()
+                if (!released) onPlayingChanged(isPlaying)
+            }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady) frames?.paused()
+            }
+            override fun onRenderedFirstFrame() {
+                if (released) return
+                frames?.frameRendered()
+                if (!firstFrame) return
+                firstFrame = false
+                if (mode == Mode.SHORT) {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    android.util.Log.d("TikClipPlayback",
+                        "Short staged=${prepared != null} buffered=${prepared?.prebuffered == true} " +
+                            "source_ms=${sourceReadyTime - startTime} first_frame_ms=${now - (selectedAt ?: startTime)}")
+                }
+                onStarted()
+                if (mode == Mode.SHORT) handler.post { if (!released) info?.let(::publishInfo) }
+            }
+            override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED && !released) onEnded() }
+            override fun onVideoSizeChanged(size: VideoSize) {
+                // Short vertical : plein écran rogné comme sur YouTube ; vidéo horizontale : image entière.
+                if (mode == Mode.SHORT) view.resizeMode = if (size.height >= size.width) AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    else AspectRatioFrameLayout.RESIZE_MODE_FIT
+            }
+        })
+    }
+
+    val isPlaying get() = !released && exo.isPlaying
+    val hasRenderedFrame get() = !released && !firstFrame
+    val hasEnded get() = !released && exo.playbackState == Player.STATE_ENDED
+    /** Lecture demandée, même si l’image n’avance pas encore (chargement) : base des boutons lecture / pause. */
+    val wantsToPlay get() = !released && exo.playWhenReady && exo.playbackState != Player.STATE_ENDED
+    val canPreloadNext get() = !released && !firstFrame && exo.isPlaying &&
+        exo.bufferedPosition - exo.currentPosition >= 1_000
+    /** Chapitres de la vidéo (début en secondes, titre), vides s’il n’y en a pas. */
+    var chapters: List<Pair<Double, String>> = emptyList()
+        private set
+
+    private var startTime = 0L
+    private var sourceReadyTime = 0L
+    private var firstFrame = true
+
+    fun start() {
+        startTime = android.os.SystemClock.elapsedRealtime()
+        if (prepared != null) {
+            startMedia(prepared)
+            return
+        }
+        Thread {
+            val outcome = runCatching { mediaFactory.build(Extraction.stream(video.id), withSubtitles) }
+            a.runOnUiThread {
+                if (released) return@runOnUiThread
+                outcome.onSuccess(::startMedia).onFailure {
+                    fail(if (YouTubeGuard.isBotCheck(it)) YouTubeGuard.MESSAGE
+                        else "YouTube n’a pas fourni les flux (${it.javaClass.simpleName}).")
+                }
+            }
+        }.start()
+    }
+
+    private fun startMedia(media: DirectMedia) {
+        sourceReadyTime = android.os.SystemClock.elapsedRealtime()
+        info = media.info
+        quality = media.quality
+        captionsLanguage = media.captionLanguage
+        captionsAvailable = captionsLanguage != null
+        chapters = runCatching { media.info.streamSegments.orEmpty()
+            .map { it.startTimeSeconds.toDouble() to it.title.orEmpty() }.sortedBy { it.first } }.getOrDefault(emptyList())
+        if (mode != Mode.SHORT) publishInfo(media.info)
+        if (startAt > 0) exo.setMediaSource(media.source, (startAt * 1000).toLong())
+        else exo.setMediaSource(media.source)
+        exo.prepare()
+        exo.playWhenReady = true
+        handler.post(ticker)
+    }
+
+    private fun publishInfo(stream: StreamInfo) {
+        onRelated(Extraction.videos(stream.relatedItems))
+        onInfo(stream)
+    }
+
+    fun pause() { if (!released) exo.pause() }
+    fun play() {
+        if (released) return
+        if (frames == null) exo.play() else frames.whenSettled { ready ->
+            if (ready && !released) {
+                frames.clearSelection()
+                exo.play()
+            }
+        }
+    }
+
+    fun whenCaptureReady(done: (Long?) -> Unit) {
+        if (frames == null) done(if (released) null else 0L)
+        else frames.whenSettled { ready -> done(if (ready && !released) frames.revision else null) }
+    }
+
+    fun isCaptureCurrent(revision: Long): Boolean =
+        !released && (frames?.revision ?: 0L) == revision
+
+    fun release() {
+        if (released) return
+        released = true
+        handler.removeCallbacksAndMessages(null)
+        frames?.close()
+        view.player = null
+        exo.release()
+        prepared?.let { shortPreload?.release(it) }
+    }
+
+    private fun fail(message: String) {
+        if (failed || released) return
+        failed = true
+        onFailure(message)
+    }
+
+}
