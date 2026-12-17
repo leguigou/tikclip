@@ -7,4 +7,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "TikClip"
-include(":app")
+include(":app", ":feed")
