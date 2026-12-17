@@ -22,10 +22,11 @@ clip.src=originTT+'/player/v1/$id?autoplay=1&muted=1&loop=1&rel=0&controls=1';
 </script>
 """.trimIndent()
 
-// Ne transmet à Android que l’état et le numéro local de la vidéo visible.
+// Seuls le numéro local, l’état et la position remontent à Android.
 const val FOR_YOU = "https://www.tiktok.com/foryou"
-fun feedScript(action: String): String {
-    require(action in setOf("poll","play","pause"))
+fun feedScript(action: String, clip: Int = 0, deltaMs: Int = 0): String {
+    require(action in setOf("poll","play","pause","seek","position"))
+    if (action == "seek") require(deltaMs == -33 || deltaMs == 33)
     return """
     (function(){
       if (location.origin !== "https://www.tiktok.com") return -2;
@@ -39,6 +40,17 @@ fun feedScript(action: String): String {
       const old = window.__tikclipPlayback;
       if (!old || old.el !== v || old.src !== v.currentSrc) {
         window.__tikclipPlayback = {el:v, src:v.currentSrc, n:old ? old.n+1 : 1};
+      }
+      if ("$action" === "seek" || "$action" === "position") {
+        if (window.__tikclipPlayback.n !== $clip || !Number.isFinite(v.duration) || v.duration <= 0) return -2;
+        if ("$action" === "seek") {
+          v.pause();
+          const target = Math.max(0, Math.min(v.duration, v.currentTime + $deltaMs / 1000));
+          v.currentTime = target;
+          return Math.round(target * 1000);
+        }
+        if (!v.paused || v.seeking || v.readyState < 2) return -1;
+        return Math.round(v.currentTime * 1000);
       }
       if ("$action" === "pause") v.pause();
       if ("$action" === "play") v.play().catch(function(){});

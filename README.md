@@ -6,9 +6,10 @@ Application Android indépendante pour parcourir le fil mobile TikTok et garder 
 
 Le démarrage ouvre directement https://www.tiktok.com/foryou. La personnalisation et les demandes de consentement dépendent de la session web TikTok, distincte de celle de son application. Balayer verticalement pour changer de vidéo.
 
-- **Pause** fige la zone du lecteur. **−1** et **+1** parcourent les copies récentes. **PNG** écrit dans Pictures/TikClip. **Lire** reprend au point de pause.
+- **Pause** fige la zone du lecteur. **−1** et **+1** parcourent les copies récentes. **PNG** écrit dans Pictures/TikClip. **Lire** reprend à la position du lecteur.
+- Sur le fil **Pour toi**, en pause, **−33 ms** et **+33 ms** déplacent la vidéo depuis la position du lecteur, indépendamment de la copie sélectionnée. La position affichée vient du lecteur web. Un pas de 33 ms ne garantit pas une image exacte. En cas d’échec, la dernière capture reste disponible. Les liens intégrés conservent uniquement la navigation dans les copies.
 - **•••** donne accès au fil, aux liens partagés, à une sélection de vidéos TikTok intégrées, aux mesures et aux mises à jour.
-- **Performances et CSV** exporte les événements horodatés. Les compteurs de copies réussies, échecs et temps de copie cumulé en millisecondes repartent à zéro à chaque nouvelle vidéo détectée. Le fil utilise un numéro local par vidéo détectée. Les liens ajoutés utilisent leur identifiant TikTok. Les journaux tournent vers 2 Mo et restent locaux avant export.
+- **Performances et CSV** exporte les événements horodatés. Les compteurs de copies réussies, échecs et temps de copie cumulé en millisecondes repartent à zéro à chaque nouvelle vidéo détectée. Le fil utilise un numéro local par vidéo détectée. Les liens ajoutés utilisent leur identifiant TikTok. Pour un déplacement temporel, le champ event contient `seek_request_<pas>`, puis `seek_<pas>_<position>_<délai>` en millisecondes. Une position de −1 signale un échec. Les journaux tournent vers 2 Mo et restent locaux avant export.
 - La zone affichée est échantillonnée avec PixelCopy toutes les 50 ms au mieux, avec une seule copie en vol. La mémoire tampon vise 32 Mio, dans la limite de 60 images de 320 000 pixels chacune. Le PNG peut inclure les commandes TikTok. Des copies peuvent manquer ou se répéter. Le temps de lecture est détecté par sondage toutes les 250 ms. Ce mécanisme dépend du lecteur web et ne donne pas les FPS du fichier original.
 
 ## Distribution
