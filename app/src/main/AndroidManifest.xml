@@ -12,6 +12,9 @@
                 android:resource="@xml/update_paths"/>
         </provider>
         <activity android:name=".feed.FeedActivity" android:exported="false"/>
+        <activity android:name=".direct.SubscriptionsActivity" android:exported="false"/>
+        <activity android:name=".direct.LikesActivity" android:exported="false"/>
+        <activity android:name=".SettingsActivity" android:exported="false"/>
         <activity android:name=".direct.DirectActivity" android:exported="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|screenLayout">
             <intent-filter>

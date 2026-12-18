@@ -80,7 +80,8 @@ internal class ChannelSearch(
             compoundDrawablePadding = dp(10)
             imeOptions = EditorInfo.IME_ACTION_SEARCH
         }
-        sheet.addView(field, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(14), 0, dp(6)) })
+        // Croix pour effacer la saisie, visible dès qu’il y a du texte.
+        sheet.addView(kit.clearable(field), LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(14), 0, dp(6)) })
         val list = kit.column()
         val maxHeight = (activity.resources.displayMetrics.heightPixels * .6f).toInt()
         sheet.addView(ScrollView(activity).apply { addView(list) }, LinearLayout.LayoutParams(-1, maxHeight))
@@ -185,16 +186,42 @@ internal class ChannelSearch(
                     found.onSuccess { profile ->
                         if (profile.videos.isEmpty() && profile.title == null) {
                             detail.text = "Profil introuvable ou sans vidéo publique accessible"
+                            addAnyway(box, name)
                             return@onSuccess
                         }
                         profiles[name] = profile
                         box.removeAllViews()
                         box.addView(result(profile))
-                    }.onFailure { detail.text = "TikTok ne répond pas. Réessaie dans un instant." }
+                    }.onFailure { error ->
+                        detail.text = if (error is NotPublic)
+                            "TikTok ne montre pas ce profil sans connexion : compte privé, restreint, ou pseudo différent. Vérifie l’orthographe exacte."
+                            else "TikTok ne répond pas. Réessaie dans un instant."
+                        addAnyway(box, name)
+                    }
                 }
             }
         }
         return box
+    }
+
+    /**
+     * Le compte n’a pas pu être vérifié : on peut l’ajouter quand même. Ses vidéos apparaîtront dans « Mes comptes »
+     * si TikTok les rend accessibles plus tard.
+     */
+    private fun addAnyway(box: LinearLayout, name: String) {
+        if (box.findViewWithTag<View>("anyway") != null || channels.isFollowed(name)) return
+        box.addView(kit.button("Ajouter @$name quand même") {
+            if (!channels.follow(name)) {
+                Toast.makeText(activity, "Limite de ${Channels.LIMIT} comptes atteinte", Toast.LENGTH_SHORT).show()
+                return@button
+            }
+            changed()
+            box.findViewWithTag<View>("anyway")?.let { button ->
+                fr.tikclip.ui.FollowEffect.play(button, true, kit.effectColors(), kit.muted)
+                button.isEnabled = false
+                (button as TextView).text = "Abonné ✓ · @$name"
+            }
+        }.apply { tag = "anyway" }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4); bottomMargin = dp(8) })
     }
 
     /** Carte du profil trouvé : photo, nom, abonnés, nombre de vidéos lues, boutons Suivre et Voir. */
@@ -237,14 +264,15 @@ internal class ChannelSearch(
             setOnClickListener {
                 if (channels.isFollowed(name)) {
                     kit.sheet(Glyph.CLOSE, "Ne plus suivre @$name ?", "Ses vidéos ne seront plus dans « Mes comptes ».", "Ne plus suivre") {
-                        channels.unfollow(name); paint(this); changed(); refresh?.invoke(); true
+                        channels.unfollow(name); paint(this)
+                        fr.tikclip.ui.FollowEffect.play(this, false, kit.effectColors(), kit.muted)
+                        changed(); refresh?.invoke(); true
                     }
                 } else if (!channels.follow(name, profile ?: profiles[name])) {
                     Toast.makeText(activity, "Limite de ${Channels.LIMIT} comptes atteinte", Toast.LENGTH_SHORT).show()
                 } else {
                     paint(this); changed()
-                    animate().scaleX(1.08f).scaleY(1.08f).setDuration(110).withEndAction {
-                        animate().scaleX(1f).scaleY(1f).setDuration(160).start() }.start()
+                    fr.tikclip.ui.FollowEffect.play(this, true, kit.effectColors(), kit.muted)
                     if (profile == null) complete(name)
                 }
             }
@@ -298,13 +326,20 @@ internal class ChannelSearch(
     }
 
     /** Complète en arrière-plan le nom et la photo d’un compte suivi depuis le lecteur. */
-    fun complete(name: String) {
+    fun complete(name: String, done: ((Profile) -> Unit)? = null) {
         network.execute {
             val profile = runCatching { PublicFeed.lookup(name) }.getOrNull() ?: return@execute
             activity.runOnUiThread {
                 profiles[name] = profile
                 if (channels.isFollowed(name)) channels.follow(name, profile)
+                if (!activity.isDestroyed) done?.invoke(profile)
             }
         }
+    }
+
+    /** Profil déjà lu (photo, nom), ou lecture en arrière-plan puis [done]. */
+    fun profile(name: String, done: (Profile) -> Unit) {
+        profiles[name]?.let { done(it); return }
+        complete(name, done)
     }
 }

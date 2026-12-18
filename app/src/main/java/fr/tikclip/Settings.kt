@@ -1,0 +1,57 @@
+package fr.tikclip
+
+import android.content.Context
+import android.content.res.Configuration
+
+/** Réglages de TikClip, enregistrés sur le téléphone. */
+internal class Settings(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    /** Thème : [SYSTEM] suit le téléphone, sinon [LIGHT] ou [DARK]. */
+    var theme: String
+        get() = prefs.getString("theme", SYSTEM) ?: SYSTEM
+        set(value) = prefs.edit().putString("theme", value).apply()
+
+    /** Les vidéos démarrent sans le son. */
+    var startMuted: Boolean
+        get() = prefs.getBoolean("start_muted", true)
+        set(value) = prefs.edit().putBoolean("start_muted", value).apply()
+
+    /** Effets d’animation (capture, abonnement…), même si Android a réduit les animations. */
+    var animations: Boolean
+        get() = prefs.getBoolean("animations", true)
+        set(value) = prefs.edit().putBoolean("animations", value).apply()
+
+    /** Préparer la vidéo suivante en arrière-plan (plus rapide, consomme un peu plus de données). */
+    var preload: Boolean
+        get() = prefs.getBoolean("preload", true)
+        set(value) = prefs.edit().putBoolean("preload", value).apply()
+
+    /** Photo du créateur et bouton « + » sur la vidéo (une requête par nouveau créateur). */
+    var avatars: Boolean
+        get() = prefs.getBoolean("avatars", true)
+        set(value) = prefs.edit().putBoolean("avatars", value).apply()
+
+    /** Popin avec la miniature après une capture PNG. */
+    var capturePreview: Boolean
+        get() = prefs.getBoolean("capture_preview", true)
+        set(value) = prefs.edit().putBoolean("capture_preview", value).apply()
+
+    companion object {
+        const val SYSTEM = "system"
+        const val LIGHT = "light"
+        const val DARK = "dark"
+
+        /** À appeler dans attachBaseContext : applique le thème choisi (clair, sombre ou celui du téléphone). */
+        fun themed(base: Context): Context {
+            val mode = when (Settings(base).theme) {
+                LIGHT -> Configuration.UI_MODE_NIGHT_NO
+                DARK -> Configuration.UI_MODE_NIGHT_YES
+                else -> return base
+            }
+            val config = Configuration(base.resources.configuration)
+            config.uiMode = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or mode
+            return base.createConfigurationContext(config)
+        }
+    }
+}

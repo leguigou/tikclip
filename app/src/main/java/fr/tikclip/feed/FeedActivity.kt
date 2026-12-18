@@ -72,6 +72,8 @@ class FeedActivity : Activity() {
     }
     private fun pauseState(text: String) = kit.update(pause, text, if (text == "Pause") Glyph.PAUSE else Glyph.PLAY)
 
+    override fun attachBaseContext(base: Context) = super.attachBaseContext(fr.tikclip.Settings.themed(base))
+
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
         root = LinearLayout(this).apply {
@@ -399,9 +401,21 @@ class FeedActivity : Activity() {
         val copy = frame(selected).copy(Bitmap.Config.ARGB_8888,false)
         val name = "TikClip_${stats.video}_${System.currentTimeMillis()}.png"
         stats.log("png_request")
+        // Mêmes effets que DigTube : déclencheur, flash blanc, puis miniature en popin.
+        fr.tikclip.ui.CameraEffect.shutter(png)
+        fr.tikclip.ui.CameraEffect.flash(still)
+        val preview = if (fr.tikclip.Settings(this).capturePreview)
+            Bitmap.createScaledBitmap(copy, max(1, copy.width * dp(64) / max(1, copy.height)), dp(64), true) else null
         worker.execute {
-            val saved = storePng(copy,name)
-            runOnUiThread { toast(if (saved) "PNG dans Pictures/TikClip" else "Échec de l’enregistrement") }
+            val uri = storePngUri(copy,name)
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                when {
+                    uri == null -> toast("Échec de l’enregistrement")
+                    preview != null -> kit.captureBanner(preview, uri, bottom = 136)
+                    else -> toast("PNG dans Pictures/TikClip")
+                }
+            }
         }
     }
 
