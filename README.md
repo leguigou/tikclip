@@ -8,8 +8,10 @@ Depuis la 0.5.0, TikClip reprend le design de DigTube : thème clair ou sombre s
 
 Depuis la 0.4.0, le lecteur natif ouvre **Découvrir** ou le dernier fil choisi. Découvrir combine les vidéos disponibles sur la page publique TikTok et une sélection de profils publics. Les lots sont chargés à l’approche de la fin et dédupliqués par identifiant. Le nombre de vidéos dépend des pages accessibles. Ce fil ne reproduit pas les recommandations personnelles.
 
+- **Loupe** : chercher un compte par pseudo ou lien de profil. TikTok ne permet pas la recherche par mots-clés sans connexion. La loupe filtre aussi pendant la frappe les comptes suivis, des idées et les comptes vus dans le fil. **Suivre** ajoute le compte à Mes comptes, **Voir les vidéos** ouvre un fil limité à ce compte. Le bouton **Suivre** de la colonne de droite ajoute l’auteur de la vidéo en cours. Les comptes suivis sont enregistrés sur le téléphone dans une base locale, channels.db ; la liste des versions précédentes y est reprise.
+- Le lecteur est en plein écran, avec les commandes posées sur la vidéo comme dans les Shorts de DigTube. Toucher la vidéo la met en pause ; les boutons **−33 ms / +33 ms** apparaissent alors dans la colonne de droite.
 - **Découvrir → Mes comptes** permet de saisir jusqu’à 50 pseudos ou liens de profil. **Modifier mes comptes** remplace cette liste locale. Les profils sont consultés auprès de TikTok sans connexion au compte de l’utilisateur. Le fil alterne les publications visibles de ces créateurs.
-- Balayer pour changer de vidéo. **Lien** ouvre une publication partagée. **Pause** puis les boutons **33 ms** (reculer ou avancer) demandent un déplacement temporel, sans garantie d’exactitude à l’image près. **PNG** enregistre la vidéo seule dans Pictures/TikClip.
+- Balayer pour changer de vidéo. **Lien** ouvre une publication partagée. En pause, les boutons **−33 ms / +33 ms** demandent un déplacement temporel, sans garantie d’exactitude à l’image près. **PNG** enregistre la vidéo seule dans Pictures/TikClip.
 - **Stats** donne accès aux mesures et à l’export CSV. Le lecteur prépare le lien suivant en arrière-plan. Les durées de résolution au premier plan excluent cette préparation.
 - **Menu (⋯) → Fil TikTok · WebView** conserve le lecteur web. Retour revient au lecteur natif. [Détails du lecteur](direct/README.md).
 

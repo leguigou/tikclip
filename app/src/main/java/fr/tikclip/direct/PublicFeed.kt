@@ -4,6 +4,9 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
+/** Profil public trouvé par la recherche : informations facultatives, selon ce que la page TikTok expose. */
+internal data class Profile(val name:String, val title:String?, val avatar:String?, val followers:Long?, val videos:List<String>)
+
 internal object PublicFeed {
     private const val base = "https://www.tiktok.com"
     private val handle = Regex("""(?:https://(?:www\.)?tiktok\.com/@|@)?([a-zA-Z0-9._]{1,24})/?(?:\?[^\s]*)?""")
@@ -19,6 +22,43 @@ internal object PublicFeed {
             require(!name.endsWith('.') && ".." !in name)
             name
         }.distinct().also { require(it.size <= 50) }
+
+    /** Comptes publics proposés dans la recherche (les mêmes que ceux du fil Découvrir). */
+    val ideas get() = defaults
+
+    /** Pseudo valide tiré d’une saisie (« @nom », « nom » ou lien de profil), sinon null. */
+    fun handle(text:String):String? = runCatching { accounts(text).singleOrNull() }.getOrNull()
+
+    private fun field(html:String, key:String):String? {
+        val raw = Regex(""""$key":"((?:[^"\\]|\\.)*)"""").find(html)?.groupValues?.get(1) ?: return null
+        return unescape(raw).trim().takeIf { it.isNotEmpty() }
+    }
+
+    /** Décode les échappements d’une chaîne JSON sans dépendre d’org.json, absent des tests unitaires. */
+    internal fun unescape(raw:String):String = buildString {
+        var i = 0
+        while (i < raw.length) {
+            val c = raw[i++]
+            if (c != '\\' || i >= raw.length) { append(c); continue }
+            when (val e = raw[i++]) {
+                'u' -> if (i + 4 <= raw.length) { raw.substring(i,i+4).toIntOrNull(16)?.let { append(it.toChar()) }; i += 4 }
+                'n', 'r', 't' -> append(' ')
+                else -> append(e)
+            }
+        }
+    }
+
+    /** Lit le nom affiché, la photo et le nombre d’abonnés quand la page les contient. */
+    fun details(html:String, name:String):Profile {
+        val avatar = (field(html,"avatarLarger") ?: field(html,"avatarMedium") ?: field(html,"avatarThumb"))
+            ?.takeIf { url -> runCatching { URL(url) }.getOrNull()?.let { it.protocol == "https" &&
+                (it.host.endsWith(".tiktokcdn.com") || it.host.endsWith(".tiktokcdn-eu.com") || it.host.endsWith(".tiktok.com")) } == true }
+        val followers = Regex(""""followerCount":(\d{1,12})""").find(html)?.groupValues?.get(1)?.toLongOrNull()
+        return Profile(name, field(html,"nickname")?.take(60), avatar, followers, profile(html,name))
+    }
+
+    /** Recherche d’un compte : page publique du profil, sans connexion. */
+    fun lookup(name:String):Profile = details(download("/embed/@$name"),name)
 
     fun sources(accounts:List<String>) =
         if (accounts.isEmpty()) listOf("") + defaults.shuffled() else accounts.shuffled()
@@ -44,7 +84,11 @@ internal object PublicFeed {
     }
 
     fun fetch(name:String):List<String> {
-        val path = if (name.isEmpty()) "/foryou?lang=fr" else "/embed/@$name"
+        val html = download(if (name.isEmpty()) "/foryou?lang=fr" else "/embed/@$name")
+        return if (name.isEmpty()) discovery(html) else profile(html,name)
+    }
+
+    private fun download(path:String):String {
         val conn = URL(base + path).openConnection() as HttpURLConnection
         return try {
             conn.connectTimeout = 5000
@@ -52,7 +96,7 @@ internal object PublicFeed {
             conn.instanceFollowRedirects = false
             conn.setRequestProperty("Accept-Language","fr-FR,fr;q=0.9")
             check(conn.responseCode == 200)
-            val html = conn.inputStream.bufferedReader().use { reader ->
+            conn.inputStream.bufferedReader().use { reader ->
                 val data = CharArray(1_000_000)
                 var n = 0
                 while (n < data.size) {
@@ -62,7 +106,6 @@ internal object PublicFeed {
                 }
                 String(data,0,n)
             }
-            if (name.isEmpty()) discovery(html) else profile(html,name)
         } finally { conn.disconnect() }
     }
 }
