@@ -81,7 +81,7 @@ class SubscriptionsActivity : Activity() {
         chips.addView(chip("A → Z", byName) { byName = true; render() })
         body.addView(chips)
         if (all.size > 8) {
-            body.addView(kit.input("Filtrer mes comptes", filter).apply {
+            body.addView(kit.clearable(kit.input("Filtrer mes comptes", filter).apply {
                 setCompoundDrawablesRelativeWithIntrinsicBounds(GlyphDrawable(Glyph.SEARCH, kit.muted, kit.dp(20)), null, null, null)
                 compoundDrawablePadding = kit.dp(10)
                 addTextChangedListener(object : TextWatcher {
@@ -91,7 +91,7 @@ class SubscriptionsActivity : Activity() {
                     }
                     override fun afterTextChanged(s: Editable?) = Unit
                 })
-            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = kit.dp(8) })
+            }), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = kit.dp(8) })
         }
         body.addView(list, LinearLayout.LayoutParams(-1, -2))
         fill(all)

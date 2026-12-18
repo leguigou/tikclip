@@ -146,6 +146,39 @@ internal class Kit(private val activity: Activity) {
         setPadding(dp(16), dp(14), dp(16), dp(14))
     }
 
+    /**
+     * Champ de recherche avec une croix à droite pour effacer la saisie (visible dès qu’il y a du texte).
+     * Renvoie le cadre à ajouter à la place du champ.
+     */
+    fun clearable(field: EditText): FrameLayout {
+        val clear = FrameLayout(activity).apply {
+            background = RippleDrawable(ColorStateList.valueOf(0x263446a3),
+                GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(line) }, null)
+            contentDescription = "Effacer la recherche"
+            isFocusable = true
+            addView(icon(Glyph.CLOSE, ink), FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER))
+            visibility = if (field.text.isNullOrEmpty()) View.GONE else View.VISIBLE
+            setOnClickListener {
+                field.setText("")
+                field.requestFocus()
+                animate().cancel(); rotation = 0f
+                animate().rotation(90f).setDuration(160).start()
+            }
+        }
+        field.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                clear.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
+            }
+            override fun afterTextChanged(s: android.text.Editable?) = Unit
+        })
+        field.setPaddingRelative(field.paddingStart, field.paddingTop, dp(48), field.paddingBottom)
+        return FrameLayout(activity).apply {
+            addView(field, FrameLayout.LayoutParams(-1, -2))
+            addView(clear, FrameLayout.LayoutParams(dp(28), dp(28), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(12) })
+        }
+    }
+
     /** Fond de champ : liseré discret, liseré violet quand le champ a le focus. */
     private fun fieldBackground(radius: Int) = StateListDrawable().apply {
         addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {

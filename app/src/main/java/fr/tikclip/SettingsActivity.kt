@@ -66,13 +66,24 @@ class SettingsActivity : Activity() {
                 13, kit.muted).apply { setPadding(0, kit.dp(10), 0, 0) })
         }
         val count = Channels(this).count()
-        card(Glyph.HEART, "Abonnements", "$count compte${if (count > 1) "s" else ""} suivi${if (count > 1) "s" else ""} sur ${Channels.LIMIT}, enregistrés sur ce téléphone.") { box ->
+        card(Glyph.CHANNELS, "Abonnements", "$count compte${if (count > 1) "s" else ""} suivi${if (count > 1) "s" else ""} sur ${Channels.LIMIT}, enregistrés sur ce téléphone.") { box ->
             box.addView(switch("Photo du créateur sur la vidéo", "Avec la pastille « + » pour suivre. Lit le profil public de chaque nouveau créateur.",
                 settings.avatars) { settings.avatars = it })
             box.addView(link(Glyph.LIST, "Voir mes abonnements") { startActivity(Intent(this, SubscriptionsActivity::class.java)) })
             if (count > 0) box.addView(link(Glyph.TRASH, "Retirer tous les abonnements", danger = true) {
                 kit.sheet(Glyph.TRASH, "Retirer les $count abonnements ?", "La liste « Mes comptes » sera vide. Cette action ne touche pas TikTok.", "Tout retirer") {
                     Channels(this).replace(emptyList()); render(); true
+                }
+            })
+        }
+        val liked = fr.tikclip.direct.Likes(this).count()
+        card(Glyph.HEART_FILLED, "J’aime", "$liked vidéo${if (liked > 1) "s" else ""} aimée${if (liked > 1) "s" else ""}, enregistrée${if (liked > 1) "s" else ""} sur ce téléphone.") { box ->
+            box.addView(kit.label("Touche le cœur à droite d’une vidéo, ou touche deux fois la vidéo. Appui long sur le cœur : Mes j’aime.",
+                13, kit.muted).apply { setPadding(0, 0, 0, kit.dp(4)) })
+            box.addView(link(Glyph.HEART, "Voir mes j’aime") { startActivityForResult(Intent(this, fr.tikclip.direct.LikesActivity::class.java), LIKES) })
+            if (liked > 0) box.addView(link(Glyph.TRASH, "Effacer tous les j’aime", danger = true) {
+                kit.sheet(Glyph.TRASH, "Effacer les $liked j’aime ?", "Les vidéos aimées et leurs vignettes seront supprimées de ce téléphone.", "Tout effacer") {
+                    fr.tikclip.direct.Likes(this).clear(); render(); true
                 }
             })
         }
@@ -177,6 +188,12 @@ class SettingsActivity : Activity() {
     @Deprecated("Document provider result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == LIKES) {
+            // Vidéo choisie dans « Mes j’aime » : le lecteur la relit.
+            val url = data?.getStringExtra(fr.tikclip.direct.LikesActivity.EXTRA_URL)
+            if (resultCode == RESULT_OK && url != null) { setResult(RESULT_OK, Intent().putExtra(EXTRA_LIKE_URL, url)); finish() } else render()
+            return
+        }
         if (requestCode != EXPORT || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         io.execute {
@@ -189,6 +206,8 @@ class SettingsActivity : Activity() {
 
     companion object {
         private const val EXPORT = 30
+        private const val LIKES = 31
+        const val EXTRA_LIKE_URL = "like_url"
         const val EXTRA_CHECK_UPDATE = "check_update"
     }
 }

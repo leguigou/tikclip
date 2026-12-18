@@ -29,6 +29,10 @@ class DirectActivity : Activity() {
     private val clips = mutableListOf<String>()
     private val prefs by lazy { getSharedPreferences("public-feed",MODE_PRIVATE) }
     private val channels by lazy { Channels(this) }
+    private val likes by lazy { Likes(this) }
+    // Fil « Mes j’aime » : les vidéos aimées, sans chargement de suite.
+    private var liked = false
+    private lateinit var heart:Triple<FrameLayout,ImageView,TextView>
     private val accounts get() = channels.names()
     private val search by lazy { ChannelSearch(this,kit,channels,{ clips.map(::author).distinct() },{ followState() },::showChannel) }
     private var personal = false
@@ -60,6 +64,16 @@ class DirectActivity : Activity() {
     private lateinit var frameBar: LinearLayout
     private lateinit var pngButton: View
     private var framer: FrameStepper? = null
+    private lateinit var timeline: ScrubBar
+    private var resumeAfterScrub = false
+    /** Avance de la barre de progression, quatre fois par seconde. */
+    private val ticker = object:Runnable {
+        override fun run(){
+            val p=player
+            timeline.update(if(p!=null && ready) p.currentPosition/1000.0 else 0.0, if(p!=null && ready && p.duration>0) p.duration/1000.0 else 0.0)
+            if(active) viewport.postDelayed(this,250)
+        }
+    }
     private val settings by lazy { fr.tikclip.Settings(this) }
     private var started = 0L
     private var resolveMs = -1L
@@ -86,7 +100,7 @@ class DirectActivity : Activity() {
 
     private val white = Color.WHITE
     private fun author(url:String) = url.substringAfter("/@","").substringBefore("/")
-    private fun feedLabel() = channel?.let { "@$it" } ?: if(personal) "Mes comptes" else "Découvrir"
+    private fun feedLabel() = if(liked) "Mes j’aime" else channel?.let { "@$it" } ?: if(personal) "Mes comptes" else "Découvrir"
 
     /** Texte posé sur la vidéo : blanc avec une ombre douce pour rester lisible sur une image claire. */
     private fun overlayText(size:Int,bold:Boolean=false) = kit.label("",size,white,bold).apply {
@@ -281,6 +295,7 @@ class DirectActivity : Activity() {
         savedInstanceState?.getStringArrayList("clips")?.let { clips.addAll(it) }
         savedInstanceState?.getStringArrayList("sources")?.let { sources=it }
         channel=savedInstanceState?.getString("channel")
+        liked=savedInstanceState?.getBoolean("liked") ?: false
         index=savedInstanceState?.getInt("index") ?: 0
         if(savedInstanceState==null && intent.action==Intent.ACTION_SEND) add(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
         window.setDecorFitsSystemWindows(false)
@@ -319,7 +334,7 @@ class DirectActivity : Activity() {
         fun headerButton(view:View)=header.addView(view,LinearLayout.LayoutParams(dp(44),dp(44)).apply{marginStart=dp(4)})
         headerButton(overlayButton(Glyph.SEARCH,"Chercher une chaîne"){search.show()})
         headerButton(overlayButton(Glyph.LINK,"Ouvrir un lien TikTok"){prompt()})
-        headerButton(overlayButton(Glyph.HEART,"Mes abonnements"){openSubscriptions()})
+        headerButton(overlayButton(Glyph.CHANNELS,"Mes abonnements"){openSubscriptions()})
         menu=overlayButton(Glyph.MORE,"Menu"){options()}
         updateDot=View(this).apply {
             background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(kit.accentEnd);setStroke(dp(2),white)}
@@ -332,9 +347,12 @@ class DirectActivity : Activity() {
         // Photo du créateur avec la pastille « + », comme DigTube et TikTok.
         avatarHolder=FrameLayout(this).apply { clipChildren=false; clipToPadding=false }
         buttons.addView(avatarHolder,LinearLayout.LayoutParams(dp(48),dp(62)).apply{topMargin=dp(14)})
+        // Cœur J’aime : la vidéo rejoint « Mes j’aime » pour la revoir plus tard.
+        heart=buttons.railAction(Glyph.HEART,"J’aime","J’aime"){toggleLike()}
+        heart.first.setOnLongClickListener { openLikes(); true }
         pngButton=buttons.railAction(Glyph.CAMERA,"PNG","Enregistrer l’image en PNG"){capture(pngButton)}.first
         buttons.railAction(Glyph.LIST,"Stats","Statistiques"){stats()}
-        chrome.addView(buttons,FrameLayout.LayoutParams(dp(72),-2,Gravity.END or Gravity.BOTTOM).apply{bottomMargin=dp(20)})
+        chrome.addView(buttons,FrameLayout.LayoutParams(dp(72),-2,Gravity.END or Gravity.BOTTOM).apply{bottomMargin=dp(60)})
         val info=kit.column().apply { setPadding(dp(16),0,0,dp(20)) }
         number=overlayText(16,true).apply { maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END }
         info.addView(number)
@@ -344,12 +362,33 @@ class DirectActivity : Activity() {
             setOnClickListener { open(index) }
         }
         info.addView(status)
-        chrome.addView(info,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply{marginEnd=dp(80)})
+        chrome.addView(info,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply{marginEnd=dp(80);bottomMargin=dp(36)})
+        // Barre de progression comme DigTube : fine au repos avec le chrono, épaisse sous le doigt avec une bulle.
+        timeline=ScrubBar(this,::dp,
+            duration={ player?.takeIf{ready && it.duration>0}?.duration?.div(1000.0) ?: 0.0 },
+            onScrub={ seconds -> player?.let { it.setSeekParameters(SeekParameters.CLOSEST_SYNC); it.seekTo((seconds*1000).toLong()) } },
+            onCommit={ seconds -> player?.let {
+                it.setSeekParameters(SeekParameters.EXACT)
+                it.seekTo((seconds*1000).toLong())
+                if(resumeAfterScrub) it.play()
+                record("scrub")
+            } },
+            onDragging={ on -> player?.let {
+                if(on){ resumeAfterScrub=it.playWhenReady && it.playbackState!=Player.STATE_ENDED; framer?.endGesture(); it.pause() }
+            } }).apply { colors=intArrayOf(kit.fillStart,kit.accentEnd) }
+        chrome.addView(timeline,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
         frameBar=frameTools()
         chrome.addView(frameBar,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply{topMargin=dp(62)})
         val gestures=GestureDetector(this,object:GestureDetector.SimpleOnGestureListener(){
             override fun onDown(e:MotionEvent):Boolean { switched=false; framing=false; lastX=e.x; return true }
-            override fun onSingleTapUp(e:MotionEvent):Boolean {viewport.performClick();return true}
+            override fun onSingleTapUp(e:MotionEvent):Boolean {
+                // Double toucher sur la vidéo : J’aime, comme TikTok. Le premier toucher a mis en pause, le second relance.
+                val now=SystemClock.uptimeMillis()
+                if(ready && now-lastTap<320){ lastTap=0; toggle(); doubleTapLike(e.x,e.y); return true }
+                lastTap=now
+                viewport.performClick();return true
+            }
+            var lastTap=0L
             override fun onScroll(e1:MotionEvent?,e2:MotionEvent,distanceX:Float,distanceY:Float):Boolean {
                 if(e1==null)return true
                 // En pause, glisser horizontalement fait défiler les images, une image tous les 32 dp
@@ -399,9 +438,10 @@ class DirectActivity : Activity() {
         outState.putStringArrayList("sources",ArrayList(sources))
         outState.putInt("index",index)
         outState.putString("channel",channel)
+        outState.putBoolean("liked",liked)
         super.onSaveInstanceState(outState)
     }
-    override fun onStart(){super.onStart();active=true;open(index)}
+    override fun onStart(){super.onStart();active=true;open(index);viewport.removeCallbacks(ticker);viewport.post(ticker)}
     override fun onResume(){super.onResume();updates.resume()}
     override fun onDestroy(){updates.close();super.onDestroy()}
     override fun onPause(){player?.pause();super.onPause()}
@@ -424,7 +464,8 @@ class DirectActivity : Activity() {
     private fun chooseFeed(){
         kit.options("Fil TikTok",listOf(
             Triple(Glyph.SPARK,"Découvrir · vidéos publiques"){reset(false)},
-            Triple(Glyph.HEART,"Mes comptes · ${accounts.size}"){if(accounts.isEmpty())editAccounts() else reset(true)},
+            Triple(Glyph.CHANNELS,"Mes comptes · ${accounts.size}"){if(accounts.isEmpty())editAccounts() else reset(true)},
+            Triple(Glyph.HEART_FILLED,"Mes j’aime · ${likes.count()}"){showLikes(null)},
             Triple(Glyph.SEARCH,"Chercher une chaîne"){search.show()},
             Triple(Glyph.EDIT,"Modifier mes comptes"){editAccounts()},
             Triple(Glyph.REFRESH,"Actualiser le fil"){refresh()}
@@ -445,10 +486,85 @@ class DirectActivity : Activity() {
         }
     }
 
-    private fun refresh()=channel?.let(::showChannel) ?: reset(personal)
+    private fun refresh()=if(liked) showLikes(clips.getOrNull(index)) else channel?.let(::showChannel) ?: reset(personal)
+
+    /** Relit les vidéos aimées, en commençant par [start] si elle est donnée. */
+    private fun showLikes(start:String?){
+        val all=likes.all().map{it.url}
+        if(all.isEmpty()){ openLikes(); return }
+        liked=true
+        channel=null
+        selector.text=feedLabel()
+        feedId++
+        loading=false
+        failures=0
+        discardWarm()
+        clips.clear()
+        clips.addAll(all)
+        sources=emptyList()
+        open(all.indexOf(start).coerceAtLeast(0))
+    }
+
+    private fun currentLikeId()=clips.getOrNull(index)?.let{ Links.id(it) ?: it.substringAfterLast('/').substringBefore('?') }.orEmpty()
+
+    /** Cœur de la colonne : blanc vide, ou rose plein quand la vidéo est aimée. */
+    private fun likeState(){
+        if(!::heart.isInitialized)return
+        val on=likes.isLiked(currentLikeId())
+        heart.second.setImageDrawable(fr.tikclip.ui.GlyphDrawable(if(on)Glyph.HEART_FILLED else Glyph.HEART,if(on)0xFFF0306B.toInt() else white))
+        heart.first.contentDescription=if(on)"Retirer le J’aime" else "J’aime"
+    }
+
+    private fun toggleLike(){
+        val url=clips.getOrNull(index)?:return
+        val id=currentLikeId()
+        if(id.isEmpty())return
+        val on=!likes.isLiked(id)
+        if(on) like(url,id) else {
+            likes.unlike(id)
+            if(liked) toast("Retirée de Mes j’aime")
+        }
+        likeState()
+        fr.tikclip.ui.LikeEffect.play(heart.first,on,kit.effectColors(),kit.muted)
+    }
+
+    private fun like(url:String,id:String){
+        likes.like(id,url,author(url))
+        // Vignette pour la page « Mes j’aime » : l’image affichée à cet instant, réduite.
+        if(ready && texture.width>0 && texture.alpha>0f){
+            val w=270
+            val h=(w*texture.height/texture.width.toFloat()).roundToInt().coerceIn(1,960)
+            texture.getBitmap(w,h)?.let { bitmap -> output.execute { likes.saveThumb(id,bitmap); bitmap.recycle() } }
+        }
+    }
+
+    /** Double toucher : grand cœur qui jaillit sous le doigt, puis J’aime (jamais de retrait par double toucher). */
+    private fun doubleTapLike(x:Float,y:Float){
+        val url=clips.getOrNull(index)?:return
+        val id=currentLikeId()
+        if(id.isEmpty())return
+        val pop=ImageView(this).apply {
+            setImageDrawable(fr.tikclip.ui.GlyphDrawable(Glyph.HEART_FILLED,0xFFF0306B.toInt()))
+            val size=dp(96)
+            translationX=x-size/2f; translationY=y-size/2f
+            rotation=(-14..14).random().toFloat()
+            scaleX=.3f; scaleY=.3f
+            elevation=dp(8).toFloat()
+        }
+        viewport.addView(pop,FrameLayout.LayoutParams(dp(96),dp(96)))
+        pop.animate().scaleX(1.15f).scaleY(1.15f).setDuration(180).setInterpolator(android.view.animation.OvershootInterpolator(3f)).withEndAction {
+            pop.animate().translationYBy(-dp(60).toFloat()).alpha(0f).scaleX(.8f).scaleY(.8f).setStartDelay(260).setDuration(360)
+                .withEndAction { viewport.removeView(pop) }.start()
+        }.start()
+        if(likes.isLiked(id)){ viewport.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); return }
+        like(url,id)
+        likeState()
+        fr.tikclip.ui.LikeEffect.play(heart.first,true,kit.effectColors(),kit.muted)
+    }
 
     /** Fil d’un seul compte, ouvert depuis la recherche. Découvrir ou Mes comptes le referment. */
     private fun showChannel(name:String){
+        liked=false
         channel=name
         selector.text=feedLabel()
         feedId++
@@ -462,6 +578,7 @@ class DirectActivity : Activity() {
 
     private fun reset(mine:Boolean){
         personal=mine
+        liked=false
         channel=null
         prefs.edit().putBoolean("personal",mine).apply()
         selector.text=feedLabel()
@@ -478,6 +595,7 @@ class DirectActivity : Activity() {
         number.text=if(clips.isEmpty()) "" else
             clips[index].substringAfter("/@","TikTok").substringBefore("/").let { "@$it  ·  ${index+1}/${clips.size}" }
         followState()
+        likeState()
     }
 
     private fun more(){
@@ -564,6 +682,7 @@ class DirectActivity : Activity() {
             buttons.visibility=View.INVISIBLE
             texture.alpha=0f
             status.text="Chargement des vidéos publiques…"
+            if(liked){ status.text="Aucune vidéo aimée · Touche le cœur d’une vidéo"; return }
             if(sources.isEmpty())sources=channel?.let(::listOf) ?: PublicFeed.sources(if(personal)accounts else emptyList())
             more()
             return
@@ -736,6 +855,7 @@ class DirectActivity : Activity() {
     }
 
     private fun openSubscriptions()=startActivityForResult(Intent(this,SubscriptionsActivity::class.java),20)
+    private fun openLikes()=startActivityForResult(Intent(this,LikesActivity::class.java),22)
     private fun openSettings()=startActivityForResult(Intent(this,fr.tikclip.SettingsActivity::class.java),21)
 
     private fun add(text:String):Boolean{
@@ -756,7 +876,8 @@ class DirectActivity : Activity() {
     private fun options(){
         kit.options("TikClip · ${updates.version}",listOf(
             Triple(if(muted)Glyph.SOUND else Glyph.MUTED,if(muted)"Activer le son" else "Couper le son"){muted=!muted;player?.volume=if(muted)0f else 1f},
-            Triple(Glyph.HEART,"Mes abonnements"){openSubscriptions()},
+            Triple(Glyph.HEART_FILLED,"Mes j’aime"){openLikes()},
+            Triple(Glyph.CHANNELS,"Mes abonnements"){openSubscriptions()},
             Triple(Glyph.REFRESH,"Actualiser le fil"){refresh()},
             Triple(Glyph.EXTERNAL,"Fil TikTok · WebView"){startActivity(Intent(this,FeedActivity::class.java))},
             Triple(Glyph.DOWNLOAD,"Mises à jour"){updates.check(true)},
@@ -794,8 +915,18 @@ class DirectActivity : Activity() {
             data?.getStringExtra(SubscriptionsActivity.EXTRA_CHANNEL)?.takeIf{resultCode==RESULT_OK}?.let(::showChannel)
             return
         }
+        if(requestCode==22){
+            likeState()
+            val url=data?.getStringExtra(LikesActivity.EXTRA_URL)?.takeIf{resultCode==RESULT_OK}
+            if(url!=null) showLikes(url)
+            else if(liked){ val kept=likes.all().map{it.url}.toSet(); if(clips.any{it !in kept}) showLikes(clips.getOrNull(index)) }
+            return
+        }
         if(requestCode==21){
             if(data?.getBooleanExtra(fr.tikclip.SettingsActivity.EXTRA_CHECK_UPDATE,false)==true) updates.check(true)
+            data?.getStringExtra(fr.tikclip.SettingsActivity.EXTRA_LIKE_URL)?.let { url ->
+                if(settings.theme==themeAtStart){ showLikes(url); return } else { liked=true; clips.clear(); clips.addAll(likes.all().map{it.url}); index=clips.indexOf(url).coerceAtLeast(0) }
+            }
             if(settings.theme!=themeAtStart){recreate();return}
             fr.tikclip.ui.LikeEffect.force=settings.animations
             followState()

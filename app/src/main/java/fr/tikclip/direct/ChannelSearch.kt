@@ -80,7 +80,8 @@ internal class ChannelSearch(
             compoundDrawablePadding = dp(10)
             imeOptions = EditorInfo.IME_ACTION_SEARCH
         }
-        sheet.addView(field, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(14), 0, dp(6)) })
+        // Croix pour effacer la saisie, visible dès qu’il y a du texte.
+        sheet.addView(kit.clearable(field), LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(14), 0, dp(6)) })
         val list = kit.column()
         val maxHeight = (activity.resources.displayMetrics.heightPixels * .6f).toInt()
         sheet.addView(ScrollView(activity).apply { addView(list) }, LinearLayout.LayoutParams(-1, maxHeight))
