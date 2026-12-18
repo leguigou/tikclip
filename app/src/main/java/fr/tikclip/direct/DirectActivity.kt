@@ -1,10 +1,8 @@
 package fr.tikclip.direct
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.*
@@ -19,6 +17,8 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import fr.tikclip.feed.FeedActivity
 import fr.tikclip.feed.Links
 import fr.tikclip.feed.storePng
+import fr.tikclip.ui.Glyph
+import fr.tikclip.ui.Kit
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.*
@@ -37,7 +37,7 @@ class DirectActivity : Activity() {
     private var failures = 0
     private lateinit var selector:TextView
     private lateinit var menu:TextView
-    private val updates by lazy { fr.tikclip.feed.Updates(this){ menu.text=if(it)"MAJ" else "•••" } }
+    private val updates by lazy { fr.tikclip.feed.Updates(this){ menuState(it) } }
     // Access only on the serial resolver thread.
     private var warm:Pair<String,ClipSession>? = null
     private var index = 0
@@ -58,7 +58,7 @@ class DirectActivity : Activity() {
     private var currentId = ""
     private var ready = false
     private var muted = true
-    private val mint = Color.rgb(77,244,218)
+    private val kit by lazy { Kit(this) }
     private val log by lazy { File(filesDir,"direct-v1.csv") }
 
     companion object {
@@ -72,22 +72,16 @@ class DirectActivity : Activity() {
     private fun toast(text:String) = Toast.makeText(this,text,Toast.LENGTH_SHORT).show()
     private fun elapsed() = SystemClock.elapsedRealtime()-started
 
-    private fun LinearLayout.item(title:String,weight:Float=1f,accent:Boolean=false,action:(()->Unit)?=null) =
-        TextView(context).also { t ->
-            t.text=title
-            t.gravity=Gravity.CENTER
-            t.textSize=14f
-            t.setTextColor(if(accent) Color.BLACK else Color.WHITE)
-            t.setTypeface(null,android.graphics.Typeface.BOLD)
-            if(action!=null) {
-                t.background=GradientDrawable().apply {
-                    cornerRadius=dp(14).toFloat()
-                    setColor(if(accent) mint else 0xff22252f.toInt())
-                }
-                t.setOnClickListener { action() }
-            }
+    // Boutons pilules au style DigTube : dégradé violet → rose pour l’action principale.
+    private fun LinearLayout.item(title:String,glyph:Glyph?,weight:Float=1f,tone:Kit.Tone=Kit.Tone.PLAIN,action:(()->Unit)?=null) =
+        kit.pill(title,glyph,tone,action).also { t ->
             addView(t,LinearLayout.LayoutParams(0,dp(46),weight).apply{setMargins(dp(3),0,dp(3),0)})
         }
+    private fun menuState(update:Boolean){
+        kit.update(menu,if(update)"MAJ" else "",if(update)Glyph.DOWNLOAD else Glyph.MORE)
+        menu.contentDescription=if(update)"Menu · mise à jour disponible" else "Menu"
+    }
+    private fun playState(text:String)=kit.update(play,text,if(text=="Pause")Glyph.PAUSE else Glyph.PLAY)
 
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
@@ -101,7 +95,7 @@ class DirectActivity : Activity() {
         window.setDecorFitsSystemWindows(false)
         val root=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
-            setBackgroundColor(0xff0c0e14.toInt())
+            setBackgroundColor(kit.ground)
             setOnApplyWindowInsetsListener { v,i ->
                 val bars=i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
                 v.setPadding(bars.left,bars.top,bars.right,bars.bottom)
@@ -114,36 +108,38 @@ class DirectActivity : Activity() {
             root.addView(this,-1,dp(56))
         }
         bar().apply {
-            selector=item(if(personal)"Mes comptes" else "Découvrir",1.45f,true){chooseFeed()}
-            item("+ Lien"){prompt()}
-            item("Stats"){stats()}
-            menu=item("•••",.7f){options()}
+            selector=item(if(personal)"Mes comptes" else "Découvrir",Glyph.SPARK,1.45f,Kit.Tone.PRIMARY){chooseFeed()}
+            item("Lien",Glyph.LINK){prompt()}
+            item("Stats",Glyph.LIST){stats()}
+            menu=item("",Glyph.MORE,.7f){options()}
+            menu.contentDescription="Menu"
         }
-        viewport=FrameLayout(this).apply{setBackgroundColor(Color.BLACK)}
+        // Le lecteur reste sur fond noir, dans une carte arrondie comme les vidéos de DigTube.
+        viewport=FrameLayout(this).apply{
+            background=kit.rounded(Color.BLACK,18)
+            clipToOutline=true
+        }
         texture=TextureView(this)
         viewport.addView(texture,FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
         viewport.addOnLayoutChangeListener { _,l,t,r,b,ol,ot,or,ob ->
             if(r-l!=or-ol || b-t!=ob-ot) fit()
         }
-        root.addView(viewport,LinearLayout.LayoutParams(-1,0,1f))
-        number=TextView(this).apply {
+        root.addView(viewport,LinearLayout.LayoutParams(-1,0,1f).apply{setMargins(dp(8),0,dp(8),0)})
+        number=kit.label("",13,kit.accent,true).apply {
             gravity=Gravity.CENTER
-            setTextColor(mint)
             maxLines=1
         }
         root.addView(number,-1,dp(26))
-        status=TextView(this).apply {
+        status=kit.label("",13,kit.muted).apply {
             gravity=Gravity.CENTER
-            setTextColor(0xffced4e2.toInt())
-            textSize=13f
             setOnClickListener { open(index) }
         }
         root.addView(status,-1,dp(44))
         buttons=bar().apply {
-            item("−33 ms",1.2f){step(-33)}
-            play=item("Pause",1.2f,true){toggle()}
-            item("+33 ms",1.2f){step(33)}
-            item("PNG"){capture()}
+            item("33 ms",Glyph.SKIP_BACK,1.2f){step(-33)}.contentDescription="Reculer de 33 ms"
+            play=item("Pause",Glyph.PAUSE,1.2f,Kit.Tone.PRIMARY){toggle()}
+            item("33 ms",Glyph.SKIP_NEXT,1.2f){step(33)}.contentDescription="Avancer de 33 ms"
+            item("PNG",Glyph.CAMERA,1f,Kit.Tone.ACCENT){capture()}
         }
         val gestures=GestureDetector(this,object:GestureDetector.SimpleOnGestureListener(){
             override fun onDown(e:MotionEvent):Boolean { switched=false; return true }
@@ -200,34 +196,25 @@ class DirectActivity : Activity() {
     }
 
     private fun chooseFeed(){
-        AlertDialog.Builder(this).setTitle("Fil TikTok").setItems(arrayOf(
-            "Découvrir · vidéos publiques","Mes comptes · ${accounts.size}","Modifier mes comptes","Actualiser le fil"
-        )){_,n->
-            when(n){
-                0->reset(false)
-                1->if(accounts.isEmpty())editAccounts() else reset(true)
-                2->editAccounts()
-                3->reset(personal)
-            }
-        }.show()
+        kit.options("Fil TikTok",listOf(
+            Triple(Glyph.SPARK,"Découvrir · vidéos publiques"){reset(false)},
+            Triple(Glyph.HEART,"Mes comptes · ${accounts.size}"){if(accounts.isEmpty())editAccounts() else reset(true)},
+            Triple(Glyph.EDIT,"Modifier mes comptes"){editAccounts()},
+            Triple(Glyph.REFRESH,"Actualiser le fil"){reset(personal)}
+        ))
     }
 
     private fun editAccounts(){
-        val input=EditText(this).apply {
-            hint="@nom, @autre ou lien de profil"
-            setText(accounts.joinToString("\n"){"@$it"})
-            maxLines=7
-        }
-        val dialog=AlertDialog.Builder(this).setTitle("Mes comptes")
-            .setMessage("Jusqu’à 50 profils publics, séparés par des virgules ou des retours à la ligne. Liste enregistrée sur ce téléphone.")
-            .setView(input).setPositiveButton("Enregistrer",null).setNegativeButton("Annuler",null).show()
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+        val input=kit.input("@nom, @autre ou lien de profil",accounts.joinToString("\n"){"@$it"},7)
+        kit.sheet(Glyph.EDIT,"Mes comptes",
+            "Jusqu’à 50 profils publics, séparés par des virgules ou des retours à la ligne. Liste enregistrée sur ce téléphone.",
+            "Enregistrer",extra=input){
             val names=try { PublicFeed.accounts(input.text.toString()) }
-                catch(_:IllegalArgumentException){ input.error="Vérifie les pseudos et la limite de 50 comptes";return@setOnClickListener }
+                catch(_:IllegalArgumentException){ input.error="Vérifie les pseudos et la limite de 50 comptes";return@sheet false }
             accounts=names
             prefs.edit().putString("accounts",names.joinToString(",")).apply()
-            dialog.dismiss()
             reset(names.isNotEmpty())
+            true
         }
     }
 
@@ -414,7 +401,7 @@ class DirectActivity : Activity() {
                         p.play()
                     } else {
                         p.pause()
-                        play.text="Revoir"
+                        playState("Revoir")
                     }
                 }
             }
@@ -424,7 +411,7 @@ class DirectActivity : Activity() {
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
             override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int){
-                if(player===p) play.text=if(playWhenReady)"Pause" else "Lire"
+                if(player===p) playState(if(playWhenReady)"Pause" else "Lire")
             }
             override fun onPlayerError(error:PlaybackException){
                 if(player!==p)return
@@ -494,22 +481,20 @@ class DirectActivity : Activity() {
         return true
     }
     private fun prompt(){
-        val input=EditText(this).apply{hint="https://www.tiktok.com/@…/video/…"}
-        AlertDialog.Builder(this).setTitle("Vidéo TikTok publique").setView(input)
-            .setPositiveButton("Lire"){_,_->if(add(input.text.toString()))open(0) else toast("Lien TikTok HTTPS requis")}
-            .setNegativeButton("Annuler",null).show()
+        val input=kit.input("https://www.tiktok.com/@…/video/…")
+        kit.sheet(Glyph.LINK,"Vidéo TikTok publique","","Lire",extra=input){
+            if(add(input.text.toString()))open(0) else toast("Lien TikTok HTTPS requis")
+            true
+        }
     }
     private fun options(){
-        val choices=arrayOf(if(muted)"Activer le son" else "Couper le son","Actualiser le fil","Fil TikTok · WebView","Mises à jour","Modifier mes comptes")
-        AlertDialog.Builder(this).setTitle("TikClip · ${updates.version}").setItems(choices){_,i->
-            when(i){
-                0->{muted=!muted;player?.volume=if(muted)0f else 1f}
-                1->reset(personal)
-                2->startActivity(Intent(this,FeedActivity::class.java))
-                3->updates.check(true)
-                4->editAccounts()
-            }
-        }.show()
+        kit.options("TikClip · ${updates.version}",listOf(
+            Triple(if(muted)Glyph.SOUND else Glyph.MUTED,if(muted)"Activer le son" else "Couper le son"){muted=!muted;player?.volume=if(muted)0f else 1f},
+            Triple(Glyph.REFRESH,"Actualiser le fil"){reset(personal)},
+            Triple(Glyph.EXTERNAL,"Fil TikTok · WebView"){startActivity(Intent(this,FeedActivity::class.java))},
+            Triple(Glyph.DOWNLOAD,"Mises à jour"){updates.check(true)},
+            Triple(Glyph.EDIT,"Modifier mes comptes"){editAccounts()}
+        ))
     }
     private fun record(event:String){
         val row=listOf(System.currentTimeMillis(),currentId,event,elapsed(),resolveMs,firstMs,
@@ -524,14 +509,16 @@ class DirectActivity : Activity() {
     }
     private fun stats(){
         record("inspect")
-        AlertDialog.Builder(this).setTitle("Flux direct · ExoPlayer")
-            .setMessage("Résolution du lien · $resolveMs ms\nPremière image · $firstMs ms\nOctets réseau · ${session?.received?.get()?:0}\nOctets relus en mémoire · ${session?.fromMemory?.get()?:0}\nImages rendues · ${player?.videoDecoderCounters?.renderedOutputBufferCount?:0}\n\n−1 indique une mesure absente.")
-            .setPositiveButton("Exporter CSV"){_,_->startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{
+        kit.sheet(Glyph.LIST,"Flux direct · ExoPlayer",
+            "Résolution du lien · $resolveMs ms\nPremière image · $firstMs ms\nOctets réseau · ${session?.received?.get()?:0}\nOctets relus en mémoire · ${session?.fromMemory?.get()?:0}\nImages rendues · ${player?.videoDecoderCounters?.renderedOutputBufferCount?:0}\n\n−1 indique une mesure absente.",
+            "Exporter CSV","Fermer"){
+            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{
                 type="text/csv"
                 addCategory(Intent.CATEGORY_OPENABLE)
                 putExtra(Intent.EXTRA_TITLE,"TikClip-Direct-${System.currentTimeMillis()}.csv")
-            },12)}
-            .setNegativeButton("Fermer",null).show()
+            },12)
+            true
+        }
     }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)

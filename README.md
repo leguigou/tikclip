@@ -4,12 +4,14 @@ Application Android indépendante pour parcourir le fil mobile TikTok et garder 
 
 ## Utilisation
 
+Depuis la 0.5.0, TikClip reprend le design de DigTube : thème clair ou sombre selon le téléphone, accent violet → rose, boutons arrondis avec icônes et menus en feuilles qui montent du bas.
+
 Depuis la 0.4.0, le lecteur natif ouvre **Découvrir** ou le dernier fil choisi. Découvrir combine les vidéos disponibles sur la page publique TikTok et une sélection de profils publics. Les lots sont chargés à l’approche de la fin et dédupliqués par identifiant. Le nombre de vidéos dépend des pages accessibles. Ce fil ne reproduit pas les recommandations personnelles.
 
 - **Découvrir → Mes comptes** permet de saisir jusqu’à 50 pseudos ou liens de profil. **Modifier mes comptes** remplace cette liste locale. Les profils sont consultés auprès de TikTok sans connexion au compte de l’utilisateur. Le fil alterne les publications visibles de ces créateurs.
-- Balayer pour changer de vidéo. **+ Lien** ouvre une publication partagée. **Pause** puis **±33 ms** demande un déplacement temporel, sans garantie d’exactitude à l’image près. **PNG** enregistre la vidéo seule dans Pictures/TikClip.
+- Balayer pour changer de vidéo. **Lien** ouvre une publication partagée. **Pause** puis les boutons **33 ms** (reculer ou avancer) demandent un déplacement temporel, sans garantie d’exactitude à l’image près. **PNG** enregistre la vidéo seule dans Pictures/TikClip.
 - **Stats** donne accès aux mesures et à l’export CSV. Le lecteur prépare le lien suivant en arrière-plan. Les durées de résolution au premier plan excluent cette préparation.
-- **••• → Fil TikTok · WebView** conserve le lecteur web. Retour revient au lecteur natif. [Détails du lecteur](direct/README.md).
+- **Menu (⋯) → Fil TikTok · WebView** conserve le lecteur web. Retour revient au lecteur natif. [Détails du lecteur](direct/README.md).
 
 ## Distribution
 
