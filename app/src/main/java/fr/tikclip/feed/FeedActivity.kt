@@ -3,7 +3,8 @@ package fr.tikclip.feed
 import android.app.*
 import android.content.*
 import android.graphics.*
-import android.graphics.drawable.GradientDrawable
+import fr.tikclip.ui.Glyph
+import fr.tikclip.ui.Kit
 import android.os.*
 import android.view.*
 import android.webkit.*
@@ -25,7 +26,7 @@ class FeedActivity : Activity() {
             )
     }
     private val stats by lazy { Metrics(filesDir) }
-    private val mint = Color.rgb(95,244,206)
+    private val kit by lazy { Kit(this) }
     private lateinit var root: LinearLayout
     private lateinit var web: WebView
     private lateinit var still: ImageView
@@ -37,7 +38,7 @@ class FeedActivity : Activity() {
     private var hasUpdate = false
     private val updates by lazy { Updates(this) { found ->
         hasUpdate = found
-        menu.text = if (found) "MAJ" else "•••"
+        kit.update(menu, if (found) "MAJ" else "", if (found) Glyph.DOWNLOAD else Glyph.MORE)
     } }
     private lateinit var pause: TextView
     private lateinit var previous: TextView
@@ -64,28 +65,18 @@ class FeedActivity : Activity() {
         setPadding(dp(8),0,dp(8),0)
         root.addView(this, -1, dp(60))
     }
-    private fun LinearLayout.label(title: String, weight: Float, color: Int = Color.WHITE,
-                                   click: (() -> Unit)? = null) = TextView(context).also { t ->
-        t.text = title
-        t.gravity = Gravity.CENTER
-        t.setTextColor(color)
-        t.textSize = 15f
-        t.typeface = Typeface.DEFAULT_BOLD
-        if (click != null) {
-            t.background = GradientDrawable().apply {
-                cornerRadius = dp(15).toFloat()
-                setColor(if (color == Color.BLACK) mint else 0xff232631.toInt())
-            }
-            t.setOnClickListener { click() }
-        }
+    // Boutons pilules au style DigTube : dégradé violet → rose pour l’action principale.
+    private fun LinearLayout.label(title: String, glyph: Glyph?, weight: Float, tone: Kit.Tone = Kit.Tone.PLAIN,
+                                   click: (() -> Unit)? = null) = kit.pill(title, glyph, tone, click).also { t ->
         addView(t, LinearLayout.LayoutParams(0,dp(46),weight).apply { setMargins(dp(3),0,dp(3),0) })
     }
+    private fun pauseState(text: String) = kit.update(pause, text, if (text == "Pause") Glyph.PAUSE else Glyph.PLAY)
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xff0e1016.toInt())
+            setBackgroundColor(kit.ground)
             setOnApplyWindowInsetsListener { v,i ->
                 val bars = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
                 v.setPadding(bars.left,bars.top,bars.right,bars.bottom)
@@ -94,8 +85,12 @@ class FeedActivity : Activity() {
         }
         window.setDecorFitsSystemWindows(false)
         setContentView(root)
-        val viewport = FrameLayout(this)
-        root.addView(viewport,LinearLayout.LayoutParams(-1,0,1f))
+        // Le lecteur reste sur fond noir, dans une carte arrondie comme les vidéos de DigTube.
+        val viewport = FrameLayout(this).apply {
+            background = kit.rounded(Color.BLACK, 18)
+            clipToOutline = true
+        }
+        root.addView(viewport,LinearLayout.LayoutParams(-1,0,1f).apply { setMargins(dp(8),0,dp(8),0) })
         web = WebView(this).apply {
             setBackgroundColor(Color.BLACK)
             settings.javaScriptEnabled = true
@@ -125,24 +120,22 @@ class FeedActivity : Activity() {
             visibility = View.GONE
         }
         viewport.addView(still,-1,-1)
-        info = TextView(this).apply {
+        info = kit.label("", 13, kit.muted).apply {
             gravity = Gravity.CENTER
-            setTextColor(0xffbcc2d0.toInt())
-            textSize = 13f
             setOnClickListener { if (selected < 0) open(if (live) -1 else index) }
         }
         root.addView(info,-1,dp(32))
         timeline = row().apply {
-            label("−33 ms",1f,mint) { seek(-33) }
-            position = label("Vidéo",1.3f)
-            label("+33 ms",1f,mint) { seek(33) }
+            label("33 ms",Glyph.SKIP_BACK,1f,Kit.Tone.ACCENT) { seek(-33) }.contentDescription = "Reculer de 33 ms"
+            position = label("Vidéo",null,1.3f)
+            label("33 ms",Glyph.SKIP_NEXT,1f,Kit.Tone.ACCENT) { seek(33) }.contentDescription = "Avancer de 33 ms"
         }
         controls = row().apply {
-            previous = label("−1",1f) { step(-1) }
-            pause = label("Pause",1.8f,Color.BLACK) { toggle() }
-            next = label("+1",1f) { step(1) }
-            png = label("PNG",1.35f,mint) { save() }
-            menu = label("•••",1f,mint) { options() }
+            previous = label("−1",Glyph.CHEVRON_LEFT,1f) { step(-1) }
+            pause = label("Pause",Glyph.PAUSE,1.8f,Kit.Tone.PRIMARY) { toggle() }
+            next = label("+1",Glyph.CHEVRON,1f) { step(1) }
+            png = label("PNG",Glyph.CAMERA,1.35f,Kit.Tone.ACCENT) { save() }
+            menu = label("",Glyph.MORE,1f) { options() }
             menu.contentDescription = "Menu et mises à jour"
         }
         open(-1)
@@ -153,17 +146,14 @@ class FeedActivity : Activity() {
 
     private fun options() {
         val version = if (hasUpdate) "Mise à jour disponible" else "Mises à jour"
-        val choices = arrayOf("Pour toi · TikTok", "Ouvrir un lien TikTok", "Sélection de vidéos", "Performances et CSV", if (packageName == "fr.tikclip") version else "Retour au flux direct")
-        AlertDialog.Builder(this).setTitle("TikClip  ${updates.version}")
-            .setItems(choices) { _, choice ->
-                when (choice) {
-                    0 -> open(-1)
-                    1 -> prompt()
-                    2 -> open(prefs.getInt("index",0).coerceIn(ids.indices))
-                    3 -> metrics()
-                    4 -> if (packageName == "fr.tikclip") updates.check(true) else finish()
-                }
-            }.show()
+        kit.options("TikClip  ${updates.version}", listOf(
+            Triple(Glyph.SPARK, "Pour toi · TikTok") { open(-1) },
+            Triple(Glyph.LINK, "Ouvrir un lien TikTok") { prompt() },
+            Triple(Glyph.LIST, "Sélection de vidéos") { open(prefs.getInt("index",0).coerceIn(ids.indices)) },
+            Triple(Glyph.HISTORY, "Performances et CSV") { metrics() },
+            if (packageName == "fr.tikclip") Triple(Glyph.DOWNLOAD, version) { updates.check(true) }
+            else Triple(Glyph.BACK, "Retour au flux direct") { finish() }
+        ))
     }
 
     private var down = 0f
@@ -316,7 +306,7 @@ class FeedActivity : Activity() {
         pendingPause = false
         still.setImageDrawable(null)
         still.visibility = View.GONE
-        pause.text = "Pause"
+        pauseState("Pause")
         info.visibility = View.GONE
         previous.visibility = View.GONE
         next.visibility = View.GONE
@@ -392,7 +382,7 @@ class FeedActivity : Activity() {
         timeline.visibility = if (live) View.VISIBLE else View.GONE
         still.setImageBitmap(frame(i))
         still.visibility = View.VISIBLE
-        pause.text = "Lire"
+        pauseState("Lire")
         info.visibility = View.VISIBLE
         previous.visibility = View.VISIBLE
         next.visibility = View.VISIBLE
@@ -416,10 +406,11 @@ class FeedActivity : Activity() {
     }
 
     private fun prompt() {
-        val input = EditText(this).apply { hint = "https://www.tiktok.com/…"; maxLines = 5 }
-        AlertDialog.Builder(this).setTitle("Ajouter des liens TikTok").setView(input)
-            .setPositiveButton("Ajouter") { _,_ -> addLinks(input.text.toString()) }
-            .setNegativeButton("Annuler",null).show()
+        val input = kit.input("https://www.tiktok.com/…", lines = 5)
+        kit.sheet(Glyph.LINK, "Ajouter des liens TikTok", "", "Ajouter", extra = input) {
+            addLinks(input.text.toString())
+            true
+        }
     }
 
     private fun addLinks(text: String) {
@@ -442,16 +433,16 @@ class FeedActivity : Activity() {
 
     private fun metrics() {
         stats.log("inspect")
-        AlertDialog.Builder(this).setTitle("Performances · TikClip")
-            .setMessage(stats.summary() + "\nTampon : ${frames.size} images\n\nLes copies correspondent à l’écran du lecteur, à une cadence cible de 20/s.")
-            .setNegativeButton("Fermer",null)
-            .setPositiveButton("Exporter CSV") { _,_ ->
-                startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                    type = "text/csv"
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    putExtra(Intent.EXTRA_TITLE,"TikClip-${System.currentTimeMillis()}.csv")
-                },10)
-            }.show()
+        kit.sheet(Glyph.HISTORY, "Performances · TikClip",
+            stats.summary() + "\nTampon : ${frames.size} images\n\nLes copies correspondent à l’écran du lecteur, à une cadence cible de 20/s.",
+            "Exporter CSV", "Fermer") {
+            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                type = "text/csv"
+                addCategory(Intent.CATEGORY_OPENABLE)
+                putExtra(Intent.EXTRA_TITLE,"TikClip-${System.currentTimeMillis()}.csv")
+            },10)
+            true
+        }
     }
 
     override fun onActivityResult(requestCode: Int,resultCode: Int,data: Intent?) {

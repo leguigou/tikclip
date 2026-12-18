@@ -1,17 +1,19 @@
 package fr.tikclip.feed
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.widget.Toast
 import fr.tikclip.AppUpdates
 import fr.tikclip.AvailableUpdate
 import fr.tikclip.UpdateFailure
+import fr.tikclip.ui.Glyph
+import fr.tikclip.ui.Kit
 import java.io.File
 import java.util.concurrent.Executors
 
 internal class Updates(private val activity: Activity, private val notify: (Boolean) -> Unit) {
     private val source = AppUpdates(activity.applicationContext)
     private val io = Executors.newSingleThreadExecutor()
+    private val kit by lazy { Kit(activity) }
     private var busy = false
     private var requested = false
     private var ready: File? = null
@@ -22,13 +24,13 @@ internal class Updates(private val activity: Activity, private val notify: (Bool
     private fun display() {
         val update = candidate ?: return
         val file = ready
-        AlertDialog.Builder(activity).setTitle("TikClip ${update.versionName}")
-            .setMessage(if (file == null) "Télécharger depuis tikclip.deloffre.fr ?"
-                else "L’APK est vérifié. Confirme son installation dans Android.")
-            .setNegativeButton("Plus tard",null)
-            .setPositiveButton(if (file == null) "Télécharger" else "Installer") { _,_ ->
-                if (file != null) install(file) else download(update)
-            }.show()
+        kit.sheet(Glyph.DOWNLOAD, "TikClip ${update.versionName}",
+            if (file == null) "Télécharger depuis tikclip.deloffre.fr ?"
+                else "L’APK est vérifié. Confirme son installation dans Android.",
+            if (file == null) "Télécharger" else "Installer", "Plus tard") {
+            if (file != null) install(file) else download(update)
+            true
+        }
     }
 
     private fun install(file: File) {
@@ -73,13 +75,12 @@ internal class Updates(private val activity: Activity, private val notify: (Bool
     private fun download(update: AvailableUpdate) {
         if (busy) return
         busy = true
-        val dialog = AlertDialog.Builder(activity).setTitle("TikClip ${update.versionName}")
-            .setMessage("Téléchargement…").setCancelable(false)
-            .setNegativeButton("Masquer",null).show()
+        val sheet = kit.sheet(Glyph.DOWNLOAD, "TikClip ${update.versionName}", "Téléchargement…", null, "Masquer")
+        val dialog = sheet.dialog.apply { setCancelable(false) }
         io.execute {
             val result = runCatching {
                 source.download(update) { n -> activity.runOnUiThread {
-                    if (dialog.isShowing) dialog.setMessage(if (n < 100) "Téléchargement · $n %" else "Vérification…")
+                    if (dialog.isShowing) sheet.message.text = if (n < 100) "Téléchargement · $n %" else "Vérification…"
                 } }
             }
             activity.runOnUiThread {

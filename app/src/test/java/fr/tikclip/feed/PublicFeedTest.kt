@@ -23,4 +23,26 @@ class PublicFeedTest {
         assertTrue(PublicFeed.profile(html,"missing").isEmpty())
         assertEquals(listOf("user"),PublicFeed.sources(listOf("user")))
     }
+
+    @Test fun searchAcceptsHandleOrProfileLink() {
+        assertEquals("zachking",PublicFeed.handle("  @ZachKing "))
+        assertEquals("nasa",PublicFeed.handle("https://www.tiktok.com/@nasa?lang=fr"))
+        assertNull(PublicFeed.handle("deux mots"))
+        assertNull(PublicFeed.handle("https://example.com/@nasa"))
+        assertNull(PublicFeed.handle(""))
+    }
+
+    @Test fun profileDetailsAreOptional() {
+        val link="https://www.tiktok.com/@nasa/video/6768504823336815877"
+        val html="""{"uniqueId":"nasa","nickname":"NASA \u00e9toiles","avatarThumb":"https:\u002F\u002Fp16.tiktokcdn.com\u002Fa.jpeg",
+            "followerCount":12500000}<a href="$link"></a>"""
+        val found=PublicFeed.details(html,"nasa")
+        assertEquals("NASA étoiles",found.title)
+        assertEquals("https://p16.tiktokcdn.com/a.jpeg",found.avatar)
+        assertEquals(12_500_000L,found.followers)
+        assertEquals(listOf(link),found.videos)
+        val bare=PublicFeed.details("""{"avatarThumb":"https://evil.example/a.jpeg"}""","nasa")
+        assertNull(bare.title); assertNull(bare.avatar); assertNull(bare.followers)
+        assertTrue(bare.videos.isEmpty())
+    }
 }
