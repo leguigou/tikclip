@@ -1,4 +1,5 @@
 plugins {
+    id("com.chaquo.python") version "17.2.0"
     id("com.android.application") version "8.9.2"
     id("org.jetbrains.kotlin.android") version "2.1.21"
 }
@@ -22,11 +23,14 @@ android {
     namespace = "fr.tikclip"
     compileSdk = 35
     defaultConfig {
-        applicationId = "fr.tikclip"
+        val direct = providers.gradleProperty("direct").orNull == "true"
+        applicationId = if (direct) "fr.tikclip.direct" else "fr.tikclip"
+        manifestPlaceholders["appLabel"] = if (direct) "TikClip Direct" else "TikClip"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64") }
         minSdk = 30
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 5
+        versionName = "0.4.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -34,7 +38,18 @@ android {
     }
 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
+chaquopy {
+    defaultConfig {
+        version = "3.11"
+        buildPython("python")
+        pip {
+            install("yt-dlp==2026.12.12")
+            install("certifi==2026.2.25")
+        }
+    }
+}
 dependencies {
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
     testImplementation("junit:junit:4.13.2")
     implementation("androidx.core:core:1.13.1")
 }

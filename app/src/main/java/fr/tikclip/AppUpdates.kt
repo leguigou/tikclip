@@ -30,7 +30,7 @@ internal class UpdateFailure(message: String) : IOException(message)
 internal class AppUpdates(private val context: Context) {
     companion object {
         private const val DEPOT = "https://tikclip.deloffre.fr/apk"
-        private const val APK = "$DEPOT/latest.apk"
+        private const val STABLE = "$DEPOT/latest.apk"
         private const val MAX_MANIFEST_BYTES = 64L * 1024
         private const val MAX_APK_BYTES = 200L * 1024 * 1024
         private val hashFormat = Regex("[0-9a-f]{64}")
@@ -44,14 +44,32 @@ internal class AppUpdates(private val context: Context) {
     private val installed = packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
     val versionName: String = installed.versionName.orEmpty()
 
+    private val direct = context.packageName == "fr.tikclip.direct"
+    private fun apk(name: String) = if (direct) "$DEPOT/tikclip-direct-$name.apk" else STABLE
+
+    // Direct stores its Android build number as SemVer metadata. The server
+    // reserves the parenthesized build syntax for the main app.
+    private fun directUpdate(text: String): AvailableUpdate? {
+        val entries = JSONObject(text).getJSONArray("items")
+        val version = Regex("""(\d+\.\d+\.\d+)\+(\d+)""")
+        return (0 until entries.length()).mapNotNull { i ->
+            val item = entries.getJSONObject(i)
+            val match = version.matchEntire(item.optString("version")) ?: return@mapNotNull null
+            val (name, code) = match.destructured
+            if (item.optString("file") != "tikclip-direct-$name.apk") return@mapNotNull null
+            parseManifest(item.put("versionName",name).put("versionCode",code.toLong())
+                .put("apkUrl",apk(name)).toString())
+        }.maxByOrNull { it.versionCode }
+    }
+
     fun check(): AvailableUpdate? {
-        val text = fetch("$DEPOT/latest.json") { _, input ->
+        val text = fetch(if (direct) "$DEPOT/index.json" else "$DEPOT/latest.json") { _, input ->
             ByteArrayOutputStream().use { output ->
                 copyBounded(input, MAX_MANIFEST_BYTES) { buffer, count -> output.write(buffer, 0, count) }
                 output.toString(Charsets.UTF_8.name())
             }
         }
-        return parseManifest(text).takeIf { it.versionCode > installed.longVersionCode }
+        return (if (direct) directUpdate(text) else parseManifest(text))?.takeIf { it.versionCode > installed.longVersionCode }
     }
 
     private fun parseManifest(text: String): AvailableUpdate =
@@ -61,7 +79,8 @@ internal class AppUpdates(private val context: Context) {
             val name = manifest.get("versionName") as? String ?: error("versionName")
             val size = manifest.exactLong("size")
             val hash = (manifest.get("sha256") as? String)?.lowercase(Locale.ROOT) ?: error("sha256")
-            require(manifest.get("apkUrl") == APK)
+            if (direct) require(name.matches(Regex("""\d+\.\d+\.\d+""")))
+            require(manifest.get("apkUrl") == apk(name))
             require(version > 0 && name.isNotBlank() && name.length <= 60 &&
                 size in 1..MAX_APK_BYTES && hashFormat.matches(hash))
             AvailableUpdate(version, name, size, hash)
@@ -80,7 +99,7 @@ internal class AppUpdates(private val context: Context) {
             val digest = MessageDigest.getInstance("SHA-256")
             var transferred = 0L
             var reported = -1
-            fetch(APK) { length, input ->
+            fetch(apk(update.versionName)) { length, input ->
                 if (length >= 0 && length != update.size) invalidFile()
                 temporary.outputStream().buffered().use { output ->
                     copyBounded(input, update.size) { buffer, count ->
@@ -107,7 +126,7 @@ internal class AppUpdates(private val context: Context) {
                 .put("versionName", update.versionName)
                 .put("size", update.size)
                 .put("sha256", update.sha256)
-                .put("apkUrl", APK)
+                .put("apkUrl", apk(update.versionName))
             preferences.edit().putString("staged", manifest.toString()).commit()
             if (previous != null && previous != destination) previous.delete()
             return destination
