@@ -25,11 +25,21 @@ import kotlin.math.*
 
 @UnstableApi
 class DirectActivity : Activity() {
-    private val clips = mutableListOf(
-        "https://www.tiktok.com/@zachking/video/6768504823336815877",
-        "https://www.tiktok.com/@duolingo/video/7410485824925502751",
-        "https://www.tiktok.com/@scout2015/video/6718335390845095173"
-    )
+    private val clips = mutableListOf<String>()
+    private val prefs by lazy { getSharedPreferences("public-feed",MODE_PRIVATE) }
+    private var accounts = emptyList<String>()
+    private var personal = false
+    private var sources = emptyList<String>()
+    private var loading = false
+    private var advance = false
+    private var active = false
+    private var feedId = 0
+    private var failures = 0
+    private lateinit var selector:TextView
+    private lateinit var menu:TextView
+    private val updates by lazy { fr.tikclip.feed.Updates(this){ menu.text=if(it)"MAJ" else "•••" } }
+    // Access only on the serial resolver thread.
+    private var warm:Pair<String,ClipSession>? = null
     private var index = 0
     @Volatile private var generation = 0
     private var session: ClipSession? = null
@@ -52,6 +62,7 @@ class DirectActivity : Activity() {
     private val log by lazy { File(filesDir,"direct-v1.csv") }
 
     companion object {
+        private val discovery = Executors.newFixedThreadPool(3)
         private val resolver = Executors.newSingleThreadExecutor()
         private val output = Executors.newSingleThreadExecutor()
         private val cleanup = Executors.newSingleThreadExecutor()
@@ -80,7 +91,11 @@ class DirectActivity : Activity() {
 
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
-        savedInstanceState?.getStringArrayList("clips")?.let { clips.clear(); clips.addAll(it) }
+        accounts=PublicFeed.accounts(prefs.getString("accounts","").orEmpty())
+        personal=accounts.isNotEmpty() && prefs.getBoolean("personal",false)
+        sources=PublicFeed.sources(if(personal) accounts else emptyList())
+        savedInstanceState?.getStringArrayList("clips")?.let { clips.addAll(it) }
+        savedInstanceState?.getStringArrayList("sources")?.let { sources=it }
         index=savedInstanceState?.getInt("index") ?: 0
         if(savedInstanceState==null && intent.action==Intent.ACTION_SEND) add(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
         window.setDecorFitsSystemWindows(false)
@@ -99,10 +114,10 @@ class DirectActivity : Activity() {
             root.addView(this,-1,dp(56))
         }
         bar().apply {
-            number=item("Direct",1.5f).apply{setTextColor(mint)}
+            selector=item(if(personal)"Mes comptes" else "Découvrir",1.45f,true){chooseFeed()}
             item("+ Lien"){prompt()}
             item("Stats"){stats()}
-            item("•••",.7f){options()}
+            menu=item("•••",.7f){options()}
         }
         viewport=FrameLayout(this).apply{setBackgroundColor(Color.BLACK)}
         texture=TextureView(this)
@@ -111,6 +126,12 @@ class DirectActivity : Activity() {
             if(r-l!=or-ol || b-t!=ob-ot) fit()
         }
         root.addView(viewport,LinearLayout.LayoutParams(-1,0,1f))
+        number=TextView(this).apply {
+            gravity=Gravity.CENTER
+            setTextColor(mint)
+            maxLines=1
+        }
+        root.addView(number,-1,dp(26))
         status=TextView(this).apply {
             gravity=Gravity.CENTER
             setTextColor(0xffced4e2.toInt())
@@ -130,7 +151,17 @@ class DirectActivity : Activity() {
             override fun onScroll(e1:MotionEvent?,e2:MotionEvent,distanceX:Float,distanceY:Float):Boolean {
                 if(e1!=null && !switched && abs(e2.y-e1.y)>dp(70)){
                     switched=true
-                    open((index+clips.size+(if(e2.y<e1.y)1 else -1))%clips.size)
+                    when {
+                        e2.y<e1.y && index<clips.lastIndex -> open(index+1)
+                        e2.y<e1.y && (loading || sources.isNotEmpty()) -> {
+                            advance=true
+                            toast("Chargement de la suite…")
+                            more()
+                        }
+                        e2.y<e1.y -> toast("Fin du fil · Actualise dans le menu")
+                        index>0 -> open(index-1)
+                        else -> toast("Début du fil")
+                    }
                 }
                 return true
             }
@@ -139,16 +170,141 @@ class DirectActivity : Activity() {
         viewport.setOnClickListener { if(ready)toggle() else open(index) }
         viewport.setOnTouchListener { _,e -> gestures.onTouchEvent(e) }
         setContentView(root)
+        updates.check(false)
     }
 
     override fun onSaveInstanceState(outState:Bundle) {
         outState.putStringArrayList("clips",ArrayList(clips))
+        outState.putStringArrayList("sources",ArrayList(sources))
         outState.putInt("index",index)
         super.onSaveInstanceState(outState)
     }
-    override fun onStart(){super.onStart();open(index)}
+    override fun onStart(){super.onStart();active=true;open(index)}
+    override fun onResume(){super.onResume();updates.resume()}
+    override fun onDestroy(){updates.close();super.onDestroy()}
     override fun onPause(){player?.pause();super.onPause()}
-    override fun onStop(){stopClip();super.onStop()}
+    override fun onStop(){
+        active=false
+        feedId++
+        loading=false
+        stopClip()
+        discardWarm()
+        super.onStop()
+    }
+
+    private fun discardWarm(){
+        resolver.execute {
+            warm?.second?.release()
+            warm=null
+        }
+    }
+
+    private fun chooseFeed(){
+        AlertDialog.Builder(this).setTitle("Fil TikTok").setItems(arrayOf(
+            "Découvrir · vidéos publiques","Mes comptes · ${accounts.size}","Modifier mes comptes","Actualiser le fil"
+        )){_,n->
+            when(n){
+                0->reset(false)
+                1->if(accounts.isEmpty())editAccounts() else reset(true)
+                2->editAccounts()
+                3->reset(personal)
+            }
+        }.show()
+    }
+
+    private fun editAccounts(){
+        val input=EditText(this).apply {
+            hint="@nom, @autre ou lien de profil"
+            setText(accounts.joinToString("\n"){"@$it"})
+            maxLines=7
+        }
+        val dialog=AlertDialog.Builder(this).setTitle("Mes comptes")
+            .setMessage("Jusqu’à 50 profils publics, séparés par des virgules ou des retours à la ligne. Liste enregistrée sur ce téléphone.")
+            .setView(input).setPositiveButton("Enregistrer",null).setNegativeButton("Annuler",null).show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val names=try { PublicFeed.accounts(input.text.toString()) }
+                catch(_:IllegalArgumentException){ input.error="Vérifie les pseudos et la limite de 50 comptes";return@setOnClickListener }
+            accounts=names
+            prefs.edit().putString("accounts",names.joinToString(",")).apply()
+            dialog.dismiss()
+            reset(names.isNotEmpty())
+        }
+    }
+
+    private fun reset(mine:Boolean){
+        personal=mine
+        prefs.edit().putBoolean("personal",mine).apply()
+        selector.text=if(mine)"Mes comptes" else "Découvrir"
+        feedId++
+        loading=false
+        failures=0
+        discardWarm()
+        clips.clear()
+        sources=PublicFeed.sources(if(mine) accounts else emptyList())
+        open(0)
+    }
+
+    private fun label(){
+        number.text=if(clips.isEmpty()) "" else
+            clips[index].substringAfter("/@","TikTok").substringBefore("/").let { "@$it  ·  ${index+1}/${clips.size}" }
+    }
+
+    private fun more(){
+        if(loading || !active || sources.isEmpty())return
+        loading=true
+        val id=feedId
+        val batch=sources.take(3)
+        val results=mutableMapOf<String,List<String>>()
+        for(name in batch) discovery.execute {
+            val links=try { PublicFeed.fetch(name) } catch(_:Exception){emptyList()}
+            runOnUiThread {
+                if(id!=feedId || !active)return@runOnUiThread
+                results[name]=links
+                if(results.size!=batch.size)return@runOnUiThread
+                loading=false
+                sources=sources.drop(batch.size)
+                val old=clips.size
+                val pages=batch.map { results.getValue(it) }
+                if(!personal && "" in results){
+                    val authors=results.getValue("").map { it.substringAfter("/@").substringBefore("/") }
+                    sources=(authors.filterNot { it in batch }+sources).distinct()
+                }
+                val seen=clips.mapNotNull { Links.id(it) }.toMutableSet()
+                for(row in 0 until pages.maxOf{it.size}){
+                    for(list in pages){
+                        val url=list.getOrNull(row)?:continue
+                        if(seen.add(url.substringAfterLast('/')))clips.add(url)
+                    }
+                }
+                val missing=batch.filter { results.getValue(it).isEmpty() }
+                if(personal && missing.isNotEmpty()) toast("Aucune vidéo accessible · "+missing.joinToString { "@$it" })
+                if(old==clips.size){
+                    if(sources.isNotEmpty() && ++failures<3){more();return@runOnUiThread}
+                    advance=false
+                    failures=0
+                    if(clips.isEmpty())status.text="Aucune vidéo accessible · Toucher pour réessayer"
+                    else toast("Aucune nouvelle vidéo accessible")
+                }else{
+                    failures=0
+                    label()
+                    if(old==0 || advance)open(old) else if(ready)preload()
+                }
+            }
+        }
+    }
+
+    private fun preload(){
+        val next=clips.getOrNull(index+1)?:return
+        val token=generation
+        resolver.execute {
+            if(token!=generation || warm?.first==next)return@execute
+            warm?.second?.release()
+            warm=null
+            val clip=runCatching { ClipSession(applicationContext) }.getOrNull()?:return@execute
+            if(runCatching{clip.resolve(next)}.getOrNull()=="ok" && token==generation) warm=next to clip
+            else clip.release()
+        }
+    }
 
     private fun stopClip(){
         generation++
@@ -167,13 +323,23 @@ class DirectActivity : Activity() {
     private fun open(i:Int){
         stopClip()
         index=i
+        advance=false
+        label()
+        if(clips.isEmpty()){
+            buttons.visibility=View.INVISIBLE
+            texture.alpha=0f
+            status.text="Chargement des vidéos publiques…"
+            if(sources.isEmpty())sources=PublicFeed.sources(if(personal)accounts else emptyList())
+            more()
+            return
+        }
+        if(clips.size-i<=5)more()
         val url=clips[i]
         val token=generation
         started=SystemClock.elapsedRealtime()
         currentId=Links.id(url).orEmpty()
         firstMs=-1;resolveMs=-1;width=0;height=0
         texture.alpha=0f
-        number.text="Direct  ${i+1}/${clips.size}"
         status.text="Résolution du lien TikTok…"
         buttons.visibility=View.INVISIBLE
         record("open")
@@ -181,10 +347,18 @@ class DirectActivity : Activity() {
             if(token!=generation)return@execute
             var clip:ClipSession?=null
             val result=try {
-                val resolved=Links.resolveVideo(url)?.second
-                if(resolved==null) "invalid_link" else {
-                    clip=ClipSession(applicationContext)
-                    if(token==generation) clip.resolve(resolved) else "cancelled"
+                val cached=warm
+                warm=null
+                if(cached?.first==url){
+                    clip=cached.second
+                    "ok"
+                } else {
+                    cached?.second?.release()
+                    val resolved=Links.resolveVideo(url)?.second
+                    if(resolved==null) "invalid_link" else {
+                        clip=ClipSession(applicationContext)
+                        if(token==generation) clip.resolve(resolved) else "cancelled"
+                    }
                 }
             }catch(e:Exception){
                 android.util.Log.w("DirectTest",e.javaClass.simpleName)
@@ -229,6 +403,7 @@ class DirectActivity : Activity() {
                 buttons.visibility=View.VISIBLE
                 status.text="${width} × $height   ·   Première image $firstMs ms"
                 record("frame")
+                preload()
                 texture.postDelayed({if(player===p)record("sample")},2500)
             }
             override fun onPlaybackStateChanged(state:Int){
@@ -314,7 +489,7 @@ class DirectActivity : Activity() {
         val link=Links.extract(text).firstOrNull()?:return false
         clips.remove(link)
         clips.add(0,link)
-        if(clips.size>50)clips.removeAt(clips.lastIndex)
+        if(clips.size>1500)clips.removeAt(clips.lastIndex)
         index=0
         return true
     }
@@ -325,12 +500,14 @@ class DirectActivity : Activity() {
             .setNegativeButton("Annuler",null).show()
     }
     private fun options(){
-        val choices=arrayOf(if(muted)"Activer le son" else "Couper le son","Recharger","Fil TikTok · WebView")
-        AlertDialog.Builder(this).setTitle("TikClip Direct · 0.4.0-test").setItems(choices){_,i->
+        val choices=arrayOf(if(muted)"Activer le son" else "Couper le son","Actualiser le fil","Fil TikTok · WebView","Mises à jour","Modifier mes comptes")
+        AlertDialog.Builder(this).setTitle("TikClip · ${updates.version}").setItems(choices){_,i->
             when(i){
                 0->{muted=!muted;player?.volume=if(muted)0f else 1f}
-                1->open(index)
+                1->reset(personal)
                 2->startActivity(Intent(this,FeedActivity::class.java))
+                3->updates.check(true)
+                4->editAccounts()
             }
         }.show()
     }

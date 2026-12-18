@@ -7,5 +7,3 @@ dependencyResolutionManagement {
 }
 rootProject.name = "TikClip"
 include(":app")
-
-if (providers.gradleProperty("direct").orNull == "true") include(":direct")
