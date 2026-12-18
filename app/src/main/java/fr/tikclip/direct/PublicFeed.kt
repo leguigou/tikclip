@@ -7,11 +7,19 @@ import java.net.URL
 /** Profil public trouvé par la recherche : informations facultatives, selon ce que la page TikTok expose. */
 internal data class Profile(val name:String, val title:String?, val avatar:String?, val followers:Long?, val videos:List<String>)
 
+/** TikTok a répondu, mais sans montrer ce profil (compte privé, restreint, introuvable ou pseudo différent). */
+internal class NotPublic(val code:Int) : Exception("not_public_$code")
+
+/** Réponse HTTP inattendue de TikTok. */
+internal class HttpStatus(val code:Int) : java.io.IOException("http_$code")
+
 internal object PublicFeed {
     private const val base = "https://www.tiktok.com"
     private val handle = Regex("""(?:https://(?:www\.)?tiktok\.com/@|@)?([a-zA-Z0-9._]{1,24})/?(?:\?[^\s]*)?""")
     private val anchor = Regex("""href=["'](?:https://www\.tiktok\.com)?/@([\w.-]+)/video/(\d{15,20})[?'"#/]""")
     private val state = Regex("""<script[^>]*id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>""")
+    /** Serveurs d’images de TikTok : tiktokcdn.com et ses variantes régionales (tiktokcdn-eu.com, tiktokcdn-us.com…). */
+    private val cdn = Regex("""\.tiktokcdn(-[a-z]{2,4})?\.com$""")
     private val defaults = listOf("zachking","duolingo","redbull","nba","natgeo","artefr","brutofficiel",
         "hugodecrypte","lemondefr","nasa","fifaworldcup","gopro","paris2024","olympics","netflixfr",
         "louvre","psg","realmadrid","guinnessworldrecords","mrbeast","tiktok","chefclub","amaritalia")
@@ -50,15 +58,33 @@ internal object PublicFeed {
 
     /** Lit le nom affiché, la photo et le nombre d’abonnés quand la page les contient. */
     fun details(html:String, name:String):Profile {
-        val avatar = (field(html,"avatarLarger") ?: field(html,"avatarMedium") ?: field(html,"avatarThumb"))
+        // La page /embed expose « avatarThumbUrl » ; les pages de profil, « avatarLarger » ou « avatarThumb ».
+        val avatar = (field(html,"avatarLarger") ?: field(html,"avatarMedium") ?: field(html,"avatarThumbUrl") ?: field(html,"avatarThumb"))
             ?.takeIf { url -> runCatching { URL(url) }.getOrNull()?.let { it.protocol == "https" &&
-                (it.host.endsWith(".tiktokcdn.com") || it.host.endsWith(".tiktokcdn-eu.com") || it.host.endsWith(".tiktok.com")) } == true }
+                (cdn.containsMatchIn(it.host) || it.host.endsWith(".tiktok.com")) } == true }
         val followers = Regex(""""followerCount":(\d{1,12})""").find(html)?.groupValues?.get(1)?.toLongOrNull()
         return Profile(name, field(html,"nickname")?.take(60), avatar, followers, profile(html,name))
     }
 
     /** Recherche d’un compte : page publique du profil, sans connexion. */
-    fun lookup(name:String):Profile = details(download("/embed/@$name"),name)
+    fun lookup(name:String):Profile {
+        val embed = try { details(download("/embed/@$name"),name) } catch (e:HttpStatus) {
+            if (e.code !in 400..499) throw e
+            null
+        }
+        if (embed != null && (embed.videos.isNotEmpty() || embed.title != null)) return embed
+        // La page d’intégration refuse certains comptes : la page du profil dit s’il existe et s’il est public.
+        val page = try { download("/@$name") } catch (e:HttpStatus) { throw NotPublic(e.code) }
+        val status = userStatus(page)
+        if (status != 0) throw NotPublic(status ?: -1)
+        return details(page,name).let { it.copy(videos = embed?.videos.orEmpty().ifEmpty { it.videos }) }
+    }
+
+    /** Code de « webapp.user-detail » sur la page d’un profil : 0 quand TikTok montre le profil. */
+    internal fun userStatus(html:String):Int? {
+        val start = html.indexOf("\"webapp.user-detail\"").takeIf { it >= 0 } ?: return null
+        return Regex(""""statusCode":(-?\d+)""").find(html,start)?.groupValues?.get(1)?.toIntOrNull()
+    }
 
     fun sources(accounts:List<String>) =
         if (accounts.isEmpty()) listOf("") + defaults.shuffled() else accounts.shuffled()
@@ -95,7 +121,7 @@ internal object PublicFeed {
             conn.readTimeout = 6000
             conn.instanceFollowRedirects = false
             conn.setRequestProperty("Accept-Language","fr-FR,fr;q=0.9")
-            check(conn.responseCode == 200)
+            if (conn.responseCode != 200) throw HttpStatus(conn.responseCode)
             conn.inputStream.bufferedReader().use { reader ->
                 val data = CharArray(1_000_000)
                 var n = 0

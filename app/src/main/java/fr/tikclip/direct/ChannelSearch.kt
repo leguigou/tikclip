@@ -185,16 +185,42 @@ internal class ChannelSearch(
                     found.onSuccess { profile ->
                         if (profile.videos.isEmpty() && profile.title == null) {
                             detail.text = "Profil introuvable ou sans vidéo publique accessible"
+                            addAnyway(box, name)
                             return@onSuccess
                         }
                         profiles[name] = profile
                         box.removeAllViews()
                         box.addView(result(profile))
-                    }.onFailure { detail.text = "TikTok ne répond pas. Réessaie dans un instant." }
+                    }.onFailure { error ->
+                        detail.text = if (error is NotPublic)
+                            "TikTok ne montre pas ce profil sans connexion : compte privé, restreint, ou pseudo différent. Vérifie l’orthographe exacte."
+                            else "TikTok ne répond pas. Réessaie dans un instant."
+                        addAnyway(box, name)
+                    }
                 }
             }
         }
         return box
+    }
+
+    /**
+     * Le compte n’a pas pu être vérifié : on peut l’ajouter quand même. Ses vidéos apparaîtront dans « Mes comptes »
+     * si TikTok les rend accessibles plus tard.
+     */
+    private fun addAnyway(box: LinearLayout, name: String) {
+        if (box.findViewWithTag<View>("anyway") != null || channels.isFollowed(name)) return
+        box.addView(kit.button("Ajouter @$name quand même") {
+            if (!channels.follow(name)) {
+                Toast.makeText(activity, "Limite de ${Channels.LIMIT} comptes atteinte", Toast.LENGTH_SHORT).show()
+                return@button
+            }
+            changed()
+            box.findViewWithTag<View>("anyway")?.let { button ->
+                fr.tikclip.ui.FollowEffect.play(button, true, kit.effectColors(), kit.muted)
+                button.isEnabled = false
+                (button as TextView).text = "Abonné ✓ · @$name"
+            }
+        }.apply { tag = "anyway" }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4); bottomMargin = dp(8) })
     }
 
     /** Carte du profil trouvé : photo, nom, abonnés, nombre de vidéos lues, boutons Suivre et Voir. */

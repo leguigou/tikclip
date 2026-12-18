@@ -45,4 +45,19 @@ class PublicFeedTest {
         assertNull(bare.title); assertNull(bare.avatar); assertNull(bare.followers)
         assertTrue(bare.videos.isEmpty())
     }
+
+    @Test fun embedPageAvatarFromRegionalCdn() {
+        val html="""{"uniqueId":"nasa","nickname":"NASA","avatarThumbUrl":"https://p16-common-sign.tiktokcdn-us.com/a~c:100:100.jpeg?dr=9",
+            "followerCount":2700000}"""
+        val found=PublicFeed.details(html,"nasa")
+        assertEquals("https://p16-common-sign.tiktokcdn-us.com/a~c:100:100.jpeg?dr=9",found.avatar)
+        assertEquals(2_700_000L,found.followers)
+        assertNull(PublicFeed.details(""""avatarThumbUrl":"https://tiktokcdn-us.com.evil.example/a.jpeg"""","nasa").avatar)
+    }
+
+    @Test fun profilePageStatus() {
+        assertEquals(209002,PublicFeed.userStatus("""{"webapp.user-detail":{"statusCode":209002,"statusMsg":""}}"""))
+        assertEquals(0,PublicFeed.userStatus("""{"webapp.app-context":{"statusCode":7},"webapp.user-detail":{"userInfo":{},"statusCode":0}}"""))
+        assertNull(PublicFeed.userStatus("<html></html>"))
+    }
 }
