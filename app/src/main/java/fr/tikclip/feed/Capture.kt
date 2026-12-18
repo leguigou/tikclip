@@ -6,7 +6,10 @@ import android.graphics.Bitmap
 import android.provider.MediaStore
 
 // Takes ownership of the supplied bitmap. Call from an I/O worker.
-internal fun Context.storePng(copy: Bitmap, name: String): Boolean {
+internal fun Context.storePng(copy: Bitmap, name: String): Boolean = storePngUri(copy,name) != null
+
+/** Comme [storePng], mais renvoie l’adresse de l’image enregistrée (pour la voir ou la partager), ou null. */
+internal fun Context.storePngUri(copy: Bitmap, name: String): android.net.Uri? {
     val result = runCatching {
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME,name)
@@ -24,7 +27,8 @@ internal fun Context.storePng(copy: Bitmap, name: String): Boolean {
             contentResolver.delete(uri,null,null)
             throw e
         }
+        uri
     }
     copy.recycle()
-    return result.isSuccess
+    return result.getOrNull()
 }

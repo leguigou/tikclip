@@ -237,14 +237,15 @@ internal class ChannelSearch(
             setOnClickListener {
                 if (channels.isFollowed(name)) {
                     kit.sheet(Glyph.CLOSE, "Ne plus suivre @$name ?", "Ses vidéos ne seront plus dans « Mes comptes ».", "Ne plus suivre") {
-                        channels.unfollow(name); paint(this); changed(); refresh?.invoke(); true
+                        channels.unfollow(name); paint(this)
+                        fr.tikclip.ui.FollowEffect.play(this, false, kit.effectColors(), kit.muted)
+                        changed(); refresh?.invoke(); true
                     }
                 } else if (!channels.follow(name, profile ?: profiles[name])) {
                     Toast.makeText(activity, "Limite de ${Channels.LIMIT} comptes atteinte", Toast.LENGTH_SHORT).show()
                 } else {
                     paint(this); changed()
-                    animate().scaleX(1.08f).scaleY(1.08f).setDuration(110).withEndAction {
-                        animate().scaleX(1f).scaleY(1f).setDuration(160).start() }.start()
+                    fr.tikclip.ui.FollowEffect.play(this, true, kit.effectColors(), kit.muted)
                     if (profile == null) complete(name)
                 }
             }
@@ -298,13 +299,20 @@ internal class ChannelSearch(
     }
 
     /** Complète en arrière-plan le nom et la photo d’un compte suivi depuis le lecteur. */
-    fun complete(name: String) {
+    fun complete(name: String, done: ((Profile) -> Unit)? = null) {
         network.execute {
             val profile = runCatching { PublicFeed.lookup(name) }.getOrNull() ?: return@execute
             activity.runOnUiThread {
                 profiles[name] = profile
                 if (channels.isFollowed(name)) channels.follow(name, profile)
+                if (!activity.isDestroyed) done?.invoke(profile)
             }
         }
+    }
+
+    /** Profil déjà lu (photo, nom), ou lecture en arrière-plan puis [done]. */
+    fun profile(name: String, done: (Profile) -> Unit) {
+        profiles[name]?.let { done(it); return }
+        complete(name, done)
     }
 }

@@ -293,6 +293,151 @@ internal class Kit(private val activity: Activity) {
         }
     }
 
+    private fun content() = activity.findViewById<FrameLayout>(android.R.id.content)
+
+    /** Bouton rond à icône violette des bandeaux (Voir, Partager). */
+    private fun roundAction(glyph: Glyph, description: String, action: () -> Unit) = FrameLayout(activity).apply {
+        background = RippleDrawable(ColorStateList.valueOf(0x33ffffff),
+            GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (night) 0x33FFFFFF else 0x14000000) }, null)
+        contentDescription = description
+        isFocusable = true
+        addView(icon(glyph, accent), FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+        setOnClickListener { action() }
+    }
+
+    /** Bandeau du bas : entre en glissant, part seul après [lifetime] ms ou en le tirant vers le bas. */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun showBanner(banner: LinearLayout, tagName: String, bottom: Int, lifetime: Long, end: Int = 12): () -> Unit {
+        val root = content() ?: return {}
+        root.findViewWithTag<View>(tagName)?.let(root::removeView)
+        banner.tag = tagName
+        banner.gravity = Gravity.CENTER_VERTICAL
+        banner.background = rounded(if (night) 0xFF202028.toInt() else 0xFFFFFFFF.toInt(), 18)
+        banner.elevation = dp(10).toFloat()
+        banner.setPadding(dp(8), dp(8), dp(8), dp(8))
+        banner.isClickable = true
+        val dismiss = {
+            banner.animate().translationY(dp(140).toFloat()).alpha(0f).setDuration(200).withEndAction { root.removeView(banner) }.start()
+            Unit
+        }
+        var downY = 0f
+        banner.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> downY = event.rawY
+                MotionEvent.ACTION_MOVE -> banner.translationY = (event.rawY - downY).coerceAtLeast(0f)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    if (banner.translationY > dp(30)) dismiss() else banner.animate().translationY(0f).setDuration(150).start()
+            }
+            true
+        }
+        val insets = root.rootWindowInsets?.getInsets(android.view.WindowInsets.Type.systemBars())?.bottom ?: 0
+        root.addView(banner, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(12), 0, dp(end), dp(bottom) + insets) })
+        banner.translationY = dp(140).toFloat()
+        banner.animate().translationY(0f).setDuration(260).setInterpolator(android.view.animation.OvershootInterpolator(1.1f)).start()
+        banner.postDelayed({ if (banner.isAttachedToWindow) dismiss() }, lifetime)
+        return dismiss
+    }
+
+    /**
+     * Popin de capture, comme DigTube : miniature de l’image enregistrée, dossier, boutons Voir et Partager.
+     * La miniature apparaît avec un petit zoom.
+     */
+    fun captureBanner(preview: android.graphics.Bitmap, uri: android.net.Uri, folder: String = "Pictures/TikClip", bottom: Int = 24, end: Int = 12) {
+        val banner = row()
+        val thumb = ImageView(activity).apply {
+            setImageBitmap(preview)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = rounded(surface, 12)
+            clipToOutline = true
+            contentDescription = "Aperçu de l’image enregistrée"
+        }
+        val ratio = preview.width.toFloat() / maxOf(1, preview.height)
+        banner.addView(thumb, LinearLayout.LayoutParams((dp(64) * ratio).roundToInt().coerceIn(dp(40), dp(100)), dp(64)))
+        val copy = column().apply { setPadding(dp(12), 0, dp(4), 0) }
+        copy.addView(label("Capture enregistrée", 14, ink, true))
+        copy.addView(label(folder, 12, muted).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE })
+        banner.addView(copy, LinearLayout.LayoutParams(0, -2, 1f))
+        lateinit var dismiss: () -> Unit
+        banner.addView(roundAction(Glyph.IMAGE, "Voir la capture") {
+            dismiss()
+            runCatching { activity.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, "image/png")
+                .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+                .onFailure { android.widget.Toast.makeText(activity, "Aucune appli pour ouvrir l’image.", android.widget.Toast.LENGTH_SHORT).show() }
+        }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(8) })
+        banner.addView(roundAction(Glyph.SHARE, "Partager la capture") {
+            dismiss()
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("image/png")
+                .putExtra(android.content.Intent.EXTRA_STREAM, uri).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            runCatching { activity.startActivity(android.content.Intent.createChooser(send, "Partager l’image")) }
+        }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(4) })
+        dismiss = showBanner(banner, "capture-banner", bottom, 5000, end)
+        if (LikeEffect.animate()) {
+            thumb.scaleX = .4f; thumb.scaleY = .4f; thumb.alpha = 0f
+            thumb.animate().scaleX(1f).scaleY(1f).alpha(1f).setStartDelay(120).setDuration(320)
+                .setInterpolator(android.view.animation.OvershootInterpolator(2f)).start()
+        }
+    }
+
+    /** Bandeau avec une action (ex. « Annuler » après un abonnement). */
+    fun actionBanner(message: String, detail: String, actionLabel: String, glyph: Glyph, action: () -> Unit,
+                     bottom: Int = 24, lifetime: Long = 5000, end: Int = 12) {
+        val banner = row()
+        banner.addView(badge(glyph, 40), LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginStart = dp(4) })
+        val copy = column().apply { setPadding(dp(12), 0, dp(4), 0) }
+        copy.addView(label(message, 14, ink, true))
+        copy.addView(label(detail, 12, muted).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+        banner.addView(copy, LinearLayout.LayoutParams(0, -2, 1f))
+        lateinit var dismiss: () -> Unit
+        banner.addView(label(actionLabel, 14, accent, true).apply {
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = ripple(ColorDrawable(Color.TRANSPARENT), 12)
+            isFocusable = true
+            setOnClickListener { dismiss(); action() }
+        })
+        dismiss = showBanner(banner, "action-banner", bottom, lifetime, end)
+    }
+
+    /** Palette des effets (confettis, étincelles) : celle de DigTube. */
+    fun effectColors() = intArrayOf(accent, accentEnd, 0xFFF0306B.toInt(), 0xFFFFC94D.toInt(), if (night) 0xFF93C5FD.toInt() else accent)
+
+    /**
+     * Page plein écran au style DigTube : bouton retour, titre, sous-titre facultatif et contenu défilant.
+     * Renvoie la colonne où ajouter le contenu.
+     */
+    fun page(title: String, subtitle: String? = null, trailing: View? = null): LinearLayout {
+        val root = column().apply {
+            setBackgroundColor(ground)
+            setOnApplyWindowInsetsListener { v, i ->
+                val bars = i.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()
+                    or android.view.WindowInsets.Type.ime())
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                android.view.WindowInsets.CONSUMED
+            }
+        }
+        val head = row().apply { setPadding(dp(4), dp(6), dp(12), dp(6)) }
+        head.addView(FrameLayout(activity).apply {
+            background = ripple(ColorDrawable(Color.TRANSPARENT), 12)
+            contentDescription = "Retour"
+            isFocusable = true
+            addView(icon(Glyph.BACK, ink), FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+            setOnClickListener { activity.finish() }
+        }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        val titles = column().apply { setPadding(dp(4), 0, 0, 0) }
+        titles.addView(label(title, 20, ink, true).apply {
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            isAccessibilityHeading = true
+        })
+        subtitle?.let { titles.addView(label(it, 13, muted).apply { tag = "subtitle" }) }
+        head.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
+        trailing?.let { head.addView(it) }
+        root.addView(head)
+        val body = column().apply { setPadding(dp(16), dp(4), dp(16), dp(24)) }
+        root.addView(ScrollView(activity).apply { isFillViewport = true; addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        activity.window.setDecorFitsSystemWindows(false)
+        activity.setContentView(root)
+        return body
+    }
+
     companion object {
         /** Arrondi « gélule » : Android le ramène à la moitié du plus petit côté. */
         const val PILL = 999

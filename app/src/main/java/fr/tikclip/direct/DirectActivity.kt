@@ -17,7 +17,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import fr.tikclip.feed.FeedActivity
 import fr.tikclip.feed.Links
-import fr.tikclip.feed.storePng
+import fr.tikclip.feed.storePngUri
 import fr.tikclip.ui.Glyph
 import fr.tikclip.ui.Kit
 import java.io.File
@@ -56,10 +56,11 @@ class DirectActivity : Activity() {
     private lateinit var number: TextView
     private lateinit var pauseBadge: ImageView
     private lateinit var buttons: LinearLayout
-    private lateinit var steps: List<View>
-    private lateinit var followIcon: ImageView
-    private lateinit var followCircle: FrameLayout
-    private lateinit var followCaption: TextView
+    private lateinit var avatarHolder: FrameLayout
+    private lateinit var frameBar: LinearLayout
+    private lateinit var pngButton: View
+    private var framer: FrameStepper? = null
+    private val settings by lazy { fr.tikclip.Settings(this) }
     private var started = 0L
     private var resolveMs = -1L
     private var firstMs = -1L
@@ -68,6 +69,7 @@ class DirectActivity : Activity() {
     private var currentId = ""
     private var ready = false
     private var muted = true
+    private var themeAtStart = ""
     private val kit by lazy { Kit(this) }
     private val log by lazy { File(filesDir,"direct-v1.csv") }
 
@@ -117,44 +119,162 @@ class DirectActivity : Activity() {
         menu.contentDescription=if(update)"Menu · mise à jour disponible" else "Menu"
     }
 
-    /** Pause : grande icône Lecture au centre et boutons ±33 ms dans la colonne de droite. */
+    /** Pause : grande icône Lecture au centre et barre image par image en haut, comme DigTube. */
     private fun playState(text:String){
         val paused=text!="Pause"
         pauseBadge.setImageDrawable(fr.tikclip.ui.GlyphDrawable(if(text=="Revoir")Glyph.REFRESH else Glyph.PLAY,white))
         pauseBadge.contentDescription=text
         pauseBadge.visibility=if(paused && ready)View.VISIBLE else View.GONE
-        steps.forEach { it.visibility=if(paused)View.VISIBLE else View.GONE }
+        showFrameBar(paused && ready)
     }
 
-    /** Bouton Suivre du créateur de la vidéo en cours (coche quand il est dans « Mes comptes »). */
-    private fun followState(){
-        if(!::followIcon.isInitialized)return
-        val name=clips.getOrNull(index)?.let(::author).orEmpty()
-        val on=name.isNotEmpty() && channels.isFollowed(name)
-        followIcon.setImageDrawable(fr.tikclip.ui.GlyphDrawable(if(on)Glyph.CHECK else Glyph.PLUS,white))
-        followCircle.background=kit.ripple(if(on)kit.gradient() else GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(0x55000000)},Kit.PILL)
-        followCaption.text=if(on)"Abonné" else "Suivre"
-        followCircle.contentDescription=if(on)"Ne plus suivre @$name" else "Suivre @$name"
+    private fun showFrameBar(show:Boolean){
+        if(show==(frameBar.visibility==View.VISIBLE))return
+        frameBar.animate().cancel()
+        if(show){
+            frameBar.visibility=View.VISIBLE
+            frameBar.alpha=0f; frameBar.translationY=-dp(10).toFloat()
+            frameBar.animate().alpha(1f).translationY(0f).setDuration(180).start()
+        } else frameBar.animate().alpha(0f).setDuration(120).withEndAction{frameBar.visibility=View.GONE}.start()
     }
 
-    private fun toggleFollow(){
-        val name=clips.getOrNull(index)?.let(::author)?.takeIf{it.isNotEmpty()}?:return
-        if(channels.isFollowed(name)){
-            kit.sheet(Glyph.CLOSE,"Ne plus suivre @$name ?","Ses vidéos ne seront plus dans « Mes comptes ».","Ne plus suivre"){
-                channels.unfollow(name); followState(); true
-            }
-        } else if(!channels.follow(name)) toast("Limite de ${Channels.LIMIT} comptes atteinte")
-        else {
-            followState()
-            followCircle.animate().scaleX(1.15f).scaleY(1.15f).setDuration(110).withEndAction {
-                followCircle.animate().scaleX(1f).scaleY(1f).setDuration(180).start() }.start()
-            toast("@$name ajouté à Mes comptes")
-            search.complete(name)
+    private fun paused()=ready && player?.playWhenReady==false
+
+    /**
+     * Barre « image par image », visible à la pause comme dans DigTube : image précédente, capture, image suivante.
+     * Une flèche maintenue avance ou recule en continu ; une pastille en dégradé s’allume derrière l’icône touchée.
+     */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun frameTools():LinearLayout {
+        val bar=kit.row().apply {
+            background=kit.rounded(0x99000000.toInt(),Kit.PILL)
+            setPadding(dp(4),dp(2),dp(4),dp(2))
+            visibility=View.GONE
         }
+        fun tool(glyph:Glyph,text:String,direction:Int,action:(View)->Unit)=FrameLayout(this).apply {
+            contentDescription=text
+            isFocusable=true
+            val glow=View(context).apply {
+                background=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(kit.fillStart,kit.fillEnd)).apply{shape=GradientDrawable.OVAL}
+                alpha=0f
+                importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            addView(glow,FrameLayout.LayoutParams(dp(40),dp(40),Gravity.CENTER))
+            addView(kit.icon(glyph,white),FrameLayout.LayoutParams(dp(24),dp(24),Gravity.CENTER))
+            var tracking=false
+            var held=false
+            val repeat=object:Runnable{
+                override fun run(){
+                    val f=framer
+                    if(!tracking || !isShown || f==null || !paused())return
+                    if(f.idle){ held=true; f.step(direction) }
+                    postDelayed(this,if(held)100L else 40L)
+                }
+            }
+            fun stop(){
+                if(!tracking)return
+                tracking=false
+                removeCallbacks(repeat)
+                if(held)framer?.endGesture()
+                glow.animate().alpha(0f).setStartDelay(100).setDuration(160).start()
+            }
+            setOnClickListener { action(this) }
+            setOnTouchListener { _,event ->
+                when(event.actionMasked){
+                    MotionEvent.ACTION_DOWN -> {
+                        tracking=true; held=false
+                        if(direction!=0)postDelayed(repeat,350)
+                        glow.animate().cancel()
+                        glow.scaleX=.7f; glow.scaleY=.7f
+                        glow.animate().setStartDelay(0).alpha(1f).scaleX(1f).scaleY(1f).setDuration(90).start()
+                    }
+                    MotionEvent.ACTION_MOVE -> if(event.x<0 || event.y<0 || event.x>=width || event.y>=height) stop()
+                    MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> stop()
+                    MotionEvent.ACTION_UP -> { val tap=tracking && !held; stop(); if(tap)performClick() }
+                }
+                true
+            }
+        }
+        bar.addView(tool(Glyph.CHEVRON_LEFT,"Image précédente",-1){step(-1)},LinearLayout.LayoutParams(dp(48),dp(48)))
+        bar.addView(tool(Glyph.CAMERA,"Capturer cette image",0){capture(it)},LinearLayout.LayoutParams(dp(48),dp(48)))
+        bar.addView(tool(Glyph.CHEVRON,"Image suivante",1){step(1)},LinearLayout.LayoutParams(dp(48),dp(48)))
+        return bar
     }
+
+    /**
+     * Photo du créateur dans la colonne de droite avec la pastille « + » dessous tant que le compte n’est pas suivi,
+     * comme les Shorts de DigTube. Toucher la photo ouvre les vidéos du compte.
+     */
+    private fun followState(){
+        if(!::avatarHolder.isInitialized)return
+        avatarHolder.removeAllViews()
+        val name=clips.getOrNull(index)?.let(::author).orEmpty()
+        avatarHolder.visibility=if(name.isEmpty())View.INVISIBLE else View.VISIBLE
+        if(name.isEmpty())return
+        val ring=FrameLayout(this).apply {
+            background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(white)}
+            setPadding(dp(2),dp(2),dp(2),dp(2))
+            contentDescription="Voir les vidéos de @$name"
+            isFocusable=true
+            setOnClickListener { showChannel(name) }
+        }
+        val known=channels.all().firstOrNull{it.name==name}
+        fun paint(url:String?){
+            ring.removeAllViews()
+            ring.addView(search.avatar(name,url,44),FrameLayout.LayoutParams(-1,-1))
+        }
+        paint(known?.avatar)
+        if(known?.avatar==null && settings.avatars) search.profile(name){ p -> if(author(clips.getOrNull(index).orEmpty())==name && p.avatar!=null) paint(p.avatar) }
+        avatarHolder.addView(ring,FrameLayout.LayoutParams(dp(48),dp(48),Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        if(known==null) avatarHolder.addView(followBadge(name),FrameLayout.LayoutParams(dp(22),dp(22),Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+    }
+
+    /** Pastille « + » : le « + » tourne en gonflant, devient une coche puis s’efface, avec la gerbe de DigTube. */
+    private fun followBadge(name:String):FrameLayout {
+        val badge=FrameLayout(this).apply {
+            addView(View(context).apply{background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(0xFFF0306B.toInt());setStroke(dp(2),white)}},
+                FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER))
+            isFocusable=true
+            contentDescription="Suivre @$name"
+        }
+        val glyph=ImageView(this).apply{setImageDrawable(fr.tikclip.ui.GlyphDrawable(Glyph.PLUS,white,dp(14)))}
+        badge.addView(glyph,FrameLayout.LayoutParams(dp(14),dp(14),Gravity.CENTER))
+        badge.setOnClickListener {
+            if(channels.isFollowed(name))return@setOnClickListener
+            if(!channels.follow(name,null)){toast("Limite de ${Channels.LIMIT} comptes atteinte");return@setOnClickListener}
+            badge.isClickable=false
+            fr.tikclip.ui.FollowEffect.play(badge,true,kit.effectColors(),kit.muted)
+            search.complete(name)
+            var swapped=false
+            fr.tikclip.ui.LikeEffect.runFrames(if(fr.tikclip.ui.LikeEffect.animate())1100 else 1,{ t ->
+                when {
+                    t<.3f -> { val k=t/.3f; badge.rotation=90f*k; badge.scaleX=1f+.35f*k; badge.scaleY=badge.scaleX }
+                    t<.6f -> {
+                        if(!swapped){ swapped=true; glyph.setImageDrawable(fr.tikclip.ui.GlyphDrawable(Glyph.CHECK,white,dp(14))) }
+                        val k=(t-.3f)/.3f
+                        badge.rotation=90f*(1f-k); badge.scaleX=1.35f-.35f*k; badge.scaleY=badge.scaleX
+                    }
+                    t<.8f -> Unit
+                    else -> { val k=(t-.8f)/.2f; badge.alpha=1f-k; badge.scaleX=1f-.6f*k; badge.scaleY=badge.scaleX }
+                }
+            }) {
+                if(isDestroyed)return@runFrames
+                followState()
+                kit.actionBanner("Abonnement ajouté","@$name","Annuler",Glyph.BACK,{
+                    channels.unfollow(name); followState()
+                },bottom=88,end=84)
+            }
+        }
+        return badge
+    }
+
+    override fun attachBaseContext(base:android.content.Context)=super.attachBaseContext(fr.tikclip.Settings.themed(base))
 
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
+        themeAtStart=settings.theme
+        muted=settings.startMuted
+        fr.tikclip.ui.LikeEffect.force=settings.animations
         channels.migrate(prefs)
         personal=accounts.isNotEmpty() && prefs.getBoolean("personal",false)
         sources=PublicFeed.sources(if(personal) accounts else emptyList())
@@ -199,7 +319,7 @@ class DirectActivity : Activity() {
         fun headerButton(view:View)=header.addView(view,LinearLayout.LayoutParams(dp(44),dp(44)).apply{marginStart=dp(4)})
         headerButton(overlayButton(Glyph.SEARCH,"Chercher une chaîne"){search.show()})
         headerButton(overlayButton(Glyph.LINK,"Ouvrir un lien TikTok"){prompt()})
-        headerButton(overlayButton(Glyph.LIST,"Statistiques"){stats()})
+        headerButton(overlayButton(Glyph.HEART,"Mes abonnements"){openSubscriptions()})
         menu=overlayButton(Glyph.MORE,"Menu"){options()}
         updateDot=View(this).apply {
             background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(kit.accentEnd);setStroke(dp(2),white)}
@@ -209,13 +329,11 @@ class DirectActivity : Activity() {
         headerButton(menu)
         chrome.addView(header,FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
         buttons=kit.column().apply { gravity=Gravity.CENTER_HORIZONTAL }
-        steps=listOf(
-            buttons.railAction(Glyph.SKIP_BACK,"−33 ms","Reculer de 33 ms"){step(-33)}.first.parent as View,
-            buttons.railAction(Glyph.SKIP_NEXT,"+33 ms","Avancer de 33 ms"){step(33)}.first.parent as View)
-        buttons.railAction(Glyph.PLUS,"Suivre","Suivre"){toggleFollow()}.let { (circle,icon,caption) ->
-            followCircle=circle; followIcon=icon; followCaption=caption
-        }
-        buttons.railAction(Glyph.CAMERA,"PNG","Enregistrer l’image en PNG"){capture()}
+        // Photo du créateur avec la pastille « + », comme DigTube et TikTok.
+        avatarHolder=FrameLayout(this).apply { clipChildren=false; clipToPadding=false }
+        buttons.addView(avatarHolder,LinearLayout.LayoutParams(dp(48),dp(62)).apply{topMargin=dp(14)})
+        pngButton=buttons.railAction(Glyph.CAMERA,"PNG","Enregistrer l’image en PNG"){capture(pngButton)}.first
+        buttons.railAction(Glyph.LIST,"Stats","Statistiques"){stats()}
         chrome.addView(buttons,FrameLayout.LayoutParams(dp(72),-2,Gravity.END or Gravity.BOTTOM).apply{bottomMargin=dp(20)})
         val info=kit.column().apply { setPadding(dp(16),0,0,dp(20)) }
         number=overlayText(16,true).apply { maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END }
@@ -227,12 +345,27 @@ class DirectActivity : Activity() {
         }
         info.addView(status)
         chrome.addView(info,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply{marginEnd=dp(80)})
-        steps.forEach { it.visibility=View.GONE }
+        frameBar=frameTools()
+        chrome.addView(frameBar,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply{topMargin=dp(62)})
         val gestures=GestureDetector(this,object:GestureDetector.SimpleOnGestureListener(){
-            override fun onDown(e:MotionEvent):Boolean { switched=false; return true }
+            override fun onDown(e:MotionEvent):Boolean { switched=false; framing=false; lastX=e.x; return true }
             override fun onSingleTapUp(e:MotionEvent):Boolean {viewport.performClick();return true}
             override fun onScroll(e1:MotionEvent?,e2:MotionEvent,distanceX:Float,distanceY:Float):Boolean {
-                if(e1!=null && !switched && abs(e2.y-e1.y)>dp(70)){
+                if(e1==null)return true
+                // En pause, glisser horizontalement fait défiler les images, une image tous les 32 dp
+                // (vers la gauche : images suivantes), comme dans DigTube.
+                val dx=abs(e2.x-e1.x); val dy=abs(e2.y-e1.y)
+                if(!switched && !framing && paused() && dx>=dp(24) && dx>2*dy) framing=true
+                if(framing){
+                    val delta=lastX-e2.x
+                    if(abs(delta)>=dp(32)){
+                        step(if(delta>0)1 else -1)
+                        lastX=e2.x
+                        viewport.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                    return true
+                }
+                if(!switched && abs(e2.y-e1.y)>dp(70)){
                     switched=true
                     when {
                         e2.y<e1.y && index<clips.lastIndex -> open(index+1)
@@ -249,6 +382,8 @@ class DirectActivity : Activity() {
                 return true
             }
             var switched=false
+            var framing=false
+            var lastX=0f
         })
         viewport.setOnClickListener { if(ready)toggle() else open(index) }
         viewport.setOnTouchListener { _,e -> gestures.onTouchEvent(e) }
@@ -390,6 +525,7 @@ class DirectActivity : Activity() {
     }
 
     private fun preload(){
+        if(!settings.preload)return
         val next=clips.getOrNull(index+1)?:return
         val token=generation
         resolver.execute {
@@ -406,6 +542,8 @@ class DirectActivity : Activity() {
         generation++
         if(started>0) record("leave")
         started=0
+        framer?.close()
+        framer=null
         val old=player
         player=null
         old?.release()
@@ -487,6 +625,7 @@ class DirectActivity : Activity() {
         // Long or partially loaded videos must not repeatedly fetch the same media.
         p.repeatMode=Player.REPEAT_MODE_OFF
         p.setSeekParameters(SeekParameters.EXACT)
+        framer=FrameStepper(p){ ms -> if(player===p) status.text="Image · ${"%,d".format(java.util.Locale.FRENCH,ms)} ms" }
         p.addListener(object:Player.Listener {
             override fun onVideoSizeChanged(size:VideoSize) {
                 if(player!==p)return
@@ -559,28 +698,45 @@ class DirectActivity : Activity() {
         record(if(p.playWhenReady)"resume" else "pause")
     }
 
-    private fun step(delta:Int){
+    /** Image par image : [frames] images en avant (positif) ou en arrière (négatif). */
+    private fun step(frames:Int){
         val p=player?:return
+        val f=framer?:return
         if(!ready || !p.isCurrentMediaItemSeekable){toast("Déplacement indisponible");return}
-        p.pause()
-        val target=(p.currentPosition+delta).coerceIn(0L,max(0L,p.duration-1))
-        p.seekTo(target)
-        status.text="Position demandée · $target ms"
-        record("seek_$delta")
+        f.step(frames)
+        record("frame_$frames")
     }
 
-    private fun capture(){
+    /**
+     * Capture PNG avec les effets de DigTube : le bouton s’enfonce comme un déclencheur avec un éclair, un flash
+     * blanc couvre la vidéo, puis une popin montre la miniature avec Voir et Partager.
+     */
+    private fun capture(button:View?=null){
         if(!ready || !texture.isAvailable || width<=0 || height<=0)return
         player?.pause()
+        button?.let(fr.tikclip.ui.CameraEffect::shutter)
         val scale=min(1.0,sqrt(4_000_000.0/(width.toDouble()*height)))
         val image=texture.getBitmap((width*scale).roundToInt(),(height*scale).roundToInt())?:return
+        fr.tikclip.ui.CameraEffect.flash(viewport)
+        val preview=if(settings.capturePreview) android.graphics.Bitmap.createScaledBitmap(image,
+            max(1,image.width*dp(64)/max(1,image.height)),dp(64),true) else null
         val name="TikClip_Direct_${System.currentTimeMillis()}.png"
         record("png")
         output.execute {
-            val result=storePng(image,name)
-            runOnUiThread {toast(if(result)"PNG dans Pictures/TikClip" else "Échec PNG")}
+            val uri=storePngUri(image,name)
+            runOnUiThread {
+                if(isDestroyed)return@runOnUiThread
+                when {
+                    uri==null -> toast("Échec PNG")
+                    preview!=null -> kit.captureBanner(preview,uri,bottom=88,end=84)
+                    else -> toast("PNG dans Pictures/TikClip")
+                }
+            }
         }
     }
+
+    private fun openSubscriptions()=startActivityForResult(Intent(this,SubscriptionsActivity::class.java),20)
+    private fun openSettings()=startActivityForResult(Intent(this,fr.tikclip.SettingsActivity::class.java),21)
 
     private fun add(text:String):Boolean{
         val link=Links.extract(text).firstOrNull()?:return false
@@ -600,10 +756,11 @@ class DirectActivity : Activity() {
     private fun options(){
         kit.options("TikClip · ${updates.version}",listOf(
             Triple(if(muted)Glyph.SOUND else Glyph.MUTED,if(muted)"Activer le son" else "Couper le son"){muted=!muted;player?.volume=if(muted)0f else 1f},
+            Triple(Glyph.HEART,"Mes abonnements"){openSubscriptions()},
             Triple(Glyph.REFRESH,"Actualiser le fil"){refresh()},
             Triple(Glyph.EXTERNAL,"Fil TikTok · WebView"){startActivity(Intent(this,FeedActivity::class.java))},
             Triple(Glyph.DOWNLOAD,"Mises à jour"){updates.check(true)},
-            Triple(Glyph.EDIT,"Modifier mes comptes"){editAccounts()}
+            Triple(Glyph.SETTINGS,"Paramètres"){openSettings()}
         ))
     }
     private fun record(event:String){
@@ -632,6 +789,18 @@ class DirectActivity : Activity() {
     }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==20){
+            followState()
+            data?.getStringExtra(SubscriptionsActivity.EXTRA_CHANNEL)?.takeIf{resultCode==RESULT_OK}?.let(::showChannel)
+            return
+        }
+        if(requestCode==21){
+            if(data?.getBooleanExtra(fr.tikclip.SettingsActivity.EXTRA_CHECK_UPDATE,false)==true) updates.check(true)
+            if(settings.theme!=themeAtStart){recreate();return}
+            fr.tikclip.ui.LikeEffect.force=settings.animations
+            followState()
+            return
+        }
         if(requestCode!=12 || resultCode!=RESULT_OK)return
         val uri=data?.data?:return
         output.execute {
