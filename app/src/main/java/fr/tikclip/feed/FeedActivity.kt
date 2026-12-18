@@ -5,7 +5,6 @@ import android.content.*
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.os.*
-import android.provider.MediaStore
 import android.view.*
 import android.webkit.*
 import android.widget.*
@@ -147,14 +146,14 @@ class FeedActivity : Activity() {
             menu.contentDescription = "Menu et mises à jour"
         }
         open(-1)
-        updates.check(false)
+        if (packageName == "fr.tikclip") updates.check(false)
         if (saved == null && intent.action == Intent.ACTION_SEND)
             addLinks(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
     }
 
     private fun options() {
         val version = if (hasUpdate) "Mise à jour disponible" else "Mises à jour"
-        val choices = arrayOf("Pour toi · TikTok", "Ouvrir un lien TikTok", "Sélection de vidéos", "Performances et CSV", version)
+        val choices = arrayOf("Pour toi · TikTok", "Ouvrir un lien TikTok", "Sélection de vidéos", "Performances et CSV", if (packageName == "fr.tikclip") version else "Retour au flux direct")
         AlertDialog.Builder(this).setTitle("TikClip  ${updates.version}")
             .setItems(choices) { _, choice ->
                 when (choice) {
@@ -162,7 +161,7 @@ class FeedActivity : Activity() {
                     1 -> prompt()
                     2 -> open(prefs.getInt("index",0).coerceIn(ids.indices))
                     3 -> metrics()
-                    4 -> updates.check(true)
+                    4 -> if (packageName == "fr.tikclip") updates.check(true) else finish()
                 }
             }.show()
     }
@@ -411,26 +410,8 @@ class FeedActivity : Activity() {
         val name = "TikClip_${stats.video}_${System.currentTimeMillis()}.png"
         stats.log("png_request")
         worker.execute {
-            val result = runCatching {
-                val values = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME,name)
-                    put(MediaStore.Images.Media.MIME_TYPE,"image/png")
-                    put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/TikClip")
-                    put(MediaStore.Images.Media.IS_PENDING,1)
-                }
-                val uri = checkNotNull(contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values))
-                try {
-                    checkNotNull(contentResolver.openOutputStream(uri)).use {
-                        check(copy.compress(Bitmap.CompressFormat.PNG,100,it))
-                    }
-                    check(contentResolver.update(uri,ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING,0) },null,null)>0)
-                } catch (e: Exception) {
-                    contentResolver.delete(uri,null,null)
-                    throw e
-                }
-            }
-            copy.recycle()
-            runOnUiThread { toast(if (result.isSuccess) "PNG dans Pictures/TikClip" else "Échec de l’enregistrement") }
+            val saved = storePng(copy,name)
+            runOnUiThread { toast(if (saved) "PNG dans Pictures/TikClip" else "Échec de l’enregistrement") }
         }
     }
 
