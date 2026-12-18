@@ -6,6 +6,8 @@ Application Android indépendante pour parcourir le fil mobile TikTok et garder 
 
 Depuis la 0.5.0, TikClip reprend le design de DigTube : thème clair ou sombre selon le téléphone, accent violet → rose, boutons arrondis avec icônes et menus en feuilles qui montent du bas.
 
+La 0.6.0 ajoute le cœur J’aime et la page Mes j’aime, la barre de progression avec chrono, la croix pour effacer la recherche, Mes abonnements, Paramètres et l’image par image.
+
 Depuis la 0.4.0, le lecteur natif ouvre **Découvrir** ou le dernier fil choisi. Découvrir combine les vidéos disponibles sur la page publique TikTok et une sélection de profils publics. Les lots sont chargés à l’approche de la fin et dédupliqués par identifiant. Le nombre de vidéos dépend des pages accessibles. Ce fil ne reproduit pas les recommandations personnelles.
 
 - **Loupe** : chercher un compte par pseudo ou lien de profil. TikTok ne permet pas la recherche par mots-clés sans connexion. La loupe filtre aussi pendant la frappe les comptes suivis, des idées et les comptes vus dans le fil. **Suivre** ajoute le compte à Mes comptes, **Voir les vidéos** ouvre un fil limité à ce compte. Les comptes suivis sont enregistrés sur le téléphone dans une base locale, channels.db ; la liste des versions précédentes y est reprise.
