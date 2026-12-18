@@ -1,0 +1,72 @@
+name: Publier TikClip Direct (test)
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency: apk-depot
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.11'
+      - name: Compiler la version de test
+        run: |
+          set -euo pipefail
+          if [[ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" || ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
+            sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          fi
+          ./gradlew --no-daemon -Pdirect=true :direct:lintRelease :direct:assembleRelease
+      - name: Vérifier le paquet et signer
+        env:
+          KEYSTORE_BASE64: ${{ secrets.TIKCLIP_RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.TIKCLIP_RELEASE_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          apk=direct/build/outputs/apk/release/direct-release-unsigned.apk
+          package=$("$tools/aapt" dump badging "$apk" | sed -n '1p')
+          [[ "$package" == "package: name='fr.tikclip.direct' "* ]]
+          version=$(sed -nE "s/.*versionName='([0-9]+\.[0-9]+\.[0-9]+-test)' .*/\1/p" <<< "$package")
+          test -n "$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          umask 077
+          key="$RUNNER_TEMP/direct.p12"
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$key"
+          unset KEYSTORE_BASE64
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias tikclip --ks-pass env:STORE_PASSWORD --out direct.apk "$apk"
+          "$tools/apksigner" verify --print-certs direct.apk
+      - name: Distribuer uniquement dans la liste des APK
+        env:
+          TOKEN: ${{ secrets.APK_HUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          base=https://tikclip.deloffre.fr/apk
+          file="tikclip-direct-$VERSION.apk"
+          sha=$(sha256sum direct.apk | cut -d' ' -f1)
+          stable=$(curl -fsS "$base/latest.json" | jq -er .sha256)
+          curl -fsS "$base/index.json" > index.json
+          if jq -e --arg file "$file" '.items | any(.file == $file)' index.json > /dev/null; then
+            jq -e --arg file "$file" --arg sha "$sha" '.items | any(.file == $file and .sha256 == $sha)' index.json
+          else
+            # Le serveur réserve les versions avec un code entre parenthèses à latest.apk.
+            curl -fsS --max-time 180 --data-binary @direct.apk \
+              -H "X-Admin-Token: $TOKEN" -H "X-Filename: $file" \
+              -H "X-Project: TikClip Direct" -H "X-Version: $VERSION" \
+              -H "X-Note: TikClip Direct · Test du lecteur natif · Android 11+ · Installation séparée" "$base/upload"
+          fi
+          curl -fsS "$base/latest.json" | jq -e --arg sha "$stable" '.sha256 == $sha'
+          curl -fsS --max-time 180 "$base/$file" -o downloaded.apk
+          echo "$sha  downloaded.apk" | sha256sum --check
+          echo "[TikClip Direct $VERSION]($base/$file) · SHA-256 $sha" >> "$GITHUB_STEP_SUMMARY"

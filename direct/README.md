@@ -16,3 +16,7 @@ Chaquopy 17.2.0 exécute yt-dlp 2026.12.12 dans le processus Android. La même s
 Un tampon RAM conserve seulement la vidéo en cours de taille connue inférieure ou égale à 12 Mio. Les relectures depuis le tampon ne commencent qu’une fois la copie complète. Les autres clips ne bouclent pas automatiquement. La session est abandonnée au changement de clip ou à l’arrêt de l’activité. Les tests de performance sur émulateur ne garantissent pas les résultats sur un appareil physique.
 
 L’APK de débogage contient les dépendances Python et les quatre architectures Android. Avant une publication publique, examiner notamment les licences de redistribution et les conditions du fournisseur. Aucune signature de production requise pour le test local.
+
+## Diffusion de test
+
+Depuis Actions sur main, lancer « Publier TikClip Direct (test) » pour signer et distribuer la version du module dans [la liste des APK](https://tikclip.deloffre.fr/apk/). Incrémenter versionCode et versionName pour chaque nouvelle livraison. Le dépôt reçoit le nom de version sans code entre parenthèses pour exclure Direct des mises à jour de fr.tikclip. Une installation de débogage de Direct utilise un autre certificat et doit être désinstallée avant installation de la version signée. Exporter ses statistiques au préalable.
