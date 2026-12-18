@@ -14,11 +14,19 @@ object Links {
             ?.groupValues?.get(1)
     }
 
-    fun resolve(link: String): String? {
+    fun resolve(link: String): String? = resolveVideo(link)?.first
+
+    fun resolveVideo(link: String): Pair<String, String?>? {
+        fun video(value: String): Pair<String, String?>? {
+            val number = id(value) ?: return null
+            val path = URI(value).rawPath
+            val page = if (path.startsWith("/@")) "https://www.tiktok.com" + path.trimEnd('/') else null
+            return number to page
+        }
         var current = link
         repeat(5) {
             if (!url.matches(current)) return null
-            id(current)?.let { return it }
+            video(current)?.let { return it }
             val uri = URI(current)
             val conn = uri.toURL().openConnection() as HttpURLConnection
             try {
@@ -29,6 +37,6 @@ object Links {
                 current = uri.resolve(conn.getHeaderField("Location") ?: return null).toString()
             } finally { conn.disconnect() }
         }
-        return id(current)
+        return video(current)
     }
 }
