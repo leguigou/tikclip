@@ -437,7 +437,7 @@ internal class Kit(private val activity: Activity) {
      * Page plein écran au style DigTube : bouton retour, titre, sous-titre facultatif et contenu défilant.
      * Renvoie la colonne où ajouter le contenu.
      */
-    fun page(title: String, subtitle: String? = null, trailing: View? = null): LinearLayout {
+    fun page(title: String, subtitle: String? = null, trailing: View? = null, back: (() -> Unit)? = null): LinearLayout {
         val root = column().apply {
             setBackgroundColor(ground)
             setOnApplyWindowInsetsListener { v, i ->
@@ -453,7 +453,7 @@ internal class Kit(private val activity: Activity) {
             contentDescription = "Retour"
             isFocusable = true
             addView(icon(Glyph.BACK, ink), FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
-            setOnClickListener { activity.finish() }
+            setOnClickListener { back?.invoke() ?: activity.finish() }
         }, LinearLayout.LayoutParams(dp(48), dp(48)))
         val titles = column().apply { setPadding(dp(4), 0, 0, 0) }
         titles.addView(label(title, 20, ink, true).apply {

@@ -95,8 +95,10 @@ class ProfileActivity : Activity() {
         header.removeAllViews()
         val a = account
         val known = channels.all().firstOrNull { it.name == name }
+        // Bandeau : TikTok n’a pas de bannière de profil, on compose celle-ci avec les miniatures des dernières vidéos.
+        header.addView(banner(), LinearLayout.LayoutParams(-1, kit.dp(136)).apply { topMargin = kit.dp(4) })
         val top = kit.row().apply { gravity = Gravity.TOP }
-        val names = kit.column()
+        val names = kit.column().apply { setPadding(0, kit.dp(56), 0, 0) }
         names.addView(kit.label(a?.title ?: known?.title ?: name, 26, kit.ink, true).apply {
             maxLines = 2; ellipsize = TextUtils.TruncateAt.END
             if (a?.verified == true) {
@@ -116,8 +118,14 @@ class ProfileActivity : Activity() {
         stats.addView(stat(a?.likes, "J’aime"))
         names.addView(stats)
         top.addView(names, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = kit.dp(12) })
-        top.addView(search.avatar(name, a?.avatar ?: known?.avatar, 96), LinearLayout.LayoutParams(kit.dp(96), kit.dp(96)))
-        header.addView(top, LinearLayout.LayoutParams(-1, -2).apply { topMargin = kit.dp(8) })
+        // Photo cerclée qui chevauche le bas du bandeau.
+        val ring = FrameLayout(this).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(kit.ground) }
+            setPadding(kit.dp(4), kit.dp(4), kit.dp(4), kit.dp(4))
+            addView(search.avatar(name, a?.avatar ?: known?.avatar, 96), FrameLayout.LayoutParams(-1, -1))
+        }
+        top.addView(ring, LinearLayout.LayoutParams(kit.dp(104), kit.dp(104)))
+        header.addView(top, LinearLayout.LayoutParams(-1, -2).apply { topMargin = -kit.dp(52) })
 
         val actions = kit.row().apply { setPadding(0, kit.dp(16), 0, 0) }
         actions.addView(search.followButton(name, a?.let { Profile(it.name, it.title, it.avatar, it.followers, emptyList()) }),
@@ -132,6 +140,36 @@ class ProfileActivity : Activity() {
         status = kit.label("", 12, kit.muted).apply { setPadding(0, kit.dp(12), 0, 0) }
         header.addView(status)
         showStatus()
+    }
+
+    /** Bandeau : jusqu’à 3 miniatures récentes, légèrement floutées et assombries ; dégradé violet → rose sinon. */
+    private fun banner(): View {
+        val frame = FrameLayout(this).apply {
+            background = kit.gradient(20)
+            clipToOutline = true
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: android.graphics.Outline) =
+                    outline.setRoundRect(0, 0, view.width, view.height, kit.dp(20).toFloat())
+            }
+        }
+        val picks = clips.filter { !it.pinned }.ifEmpty { clips }.take(3)
+        if (picks.isNotEmpty()) {
+            val strip = LinearLayout(this)
+            picks.forEach { clip ->
+                val image = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    if (android.os.Build.VERSION.SDK_INT >= 31)
+                        setRenderEffect(android.graphics.RenderEffect.createBlurEffect(6f, 6f, android.graphics.Shader.TileMode.CLAMP))
+                }
+                cover(clip, image)
+                strip.addView(image, LinearLayout.LayoutParams(0, -1, 1f))
+            }
+            frame.addView(strip, FrameLayout.LayoutParams(-1, -1))
+        }
+        frame.addView(View(this).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x22000000, 0x88000000.toInt()))
+        }, FrameLayout.LayoutParams(-1, -1))
+        return frame
     }
 
     private fun showStatus(text: String? = null) {
