@@ -21,13 +21,19 @@ internal class Updates(private val activity: Activity, private val notify: (Bool
     val version get() = source.versionName
 
     private fun toast(text: String) = Toast.makeText(activity,text,Toast.LENGTH_LONG).show()
+    private val prefs = activity.getSharedPreferences("updates", Activity.MODE_PRIVATE)
+
+    /** Popin « Nouvelle version » : ce qui change pour l’utilisateur, la taille, et l’action. */
     private fun display() {
         val update = candidate ?: return
         val file = ready
-        kit.sheet(Glyph.DOWNLOAD, "TikClip ${update.versionName}",
-            if (file == null) "Télécharger depuis tikclip.deloffre.fr ?"
-                else "L’APK est vérifié. Confirme son installation dans Android.",
-            if (file == null) "Télécharger" else "Installer", "Plus tard") {
+        val size = if (update.size > 0) " · %.1f Mo".format(java.util.Locale.FRENCH, update.size / 1_048_576.0) else ""
+        prefs.edit().putLong("shown_${update.versionCode}", System.currentTimeMillis()).apply()
+        kit.sheet(Glyph.DOWNLOAD, "Nouvelle version disponible",
+            "TikClip ${update.versionName}$size\nTu as la version $version.\n\n" +
+            (if (file == null) "Téléchargement depuis tikclip.deloffre.fr, puis Android te demande de confirmer l’installation. Tes abonnements, j’aime et réglages sont conservés."
+                else "La mise à jour est téléchargée et vérifiée. Confirme son installation dans Android."),
+            if (file == null) "Mettre à jour" else "Installer", "Plus tard") {
             if (file != null) install(file) else download(update)
             true
         }
@@ -65,12 +71,16 @@ internal class Updates(private val activity: Activity, private val notify: (Bool
                     notify(update != null)
                     if (requested) {
                         if (update == null) toast("TikClip $version est à jour.") else display()
-                    }
+                    } else if (update != null && due(update)) display()
                 }.onFailure { if (requested) toast("Dépôt inaccessible. Réessaie plus tard.") }
                 requested = false
             }
         }
     }
+
+    /** Popin automatique au démarrage : une fois par nouvelle version, puis au plus une fois par jour après « Plus tard ». */
+    private fun due(update: AvailableUpdate) =
+        System.currentTimeMillis() - prefs.getLong("shown_${update.versionCode}", 0) > 20 * 3_600_000L
 
     private fun download(update: AvailableUpdate) {
         if (busy) return
@@ -90,7 +100,7 @@ internal class Updates(private val activity: Activity, private val notify: (Bool
                 dialog.dismiss()
                 result.onSuccess {
                     ready = it
-                    if (visible || requested) display() else toast("Mise à jour prête dans le menu.")
+                    display()
                 }.onFailure { toast((it as? UpdateFailure)?.message ?: "Échec du téléchargement.") }
                 requested = false
             }
