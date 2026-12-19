@@ -118,8 +118,11 @@ class SubscriptionsActivity : Activity() {
             background = kit.ripple(kit.rounded(kit.card, 18), 18)
             elevation = if (kit.night) 0f else kit.dp(1).toFloat()
             isFocusable = true
-            contentDescription = "Voir les vidéos de @${channel.name}"
-            setOnClickListener { watch(channel.name) }
+            contentDescription = "Profil de @${channel.name}"
+            setOnClickListener {
+                startActivityForResult(Intent(this@SubscriptionsActivity, ProfileActivity::class.java)
+                    .putExtra(ProfileActivity.EXTRA_NAME, channel.name), PROFILE)
+            }
         }
         row.addView(search.avatar(channel.name, channel.avatar, 52), LinearLayout.LayoutParams(kit.dp(52), kit.dp(52)))
         val names = kit.column().apply { setPadding(kit.dp(12), 0, kit.dp(8), 0) }
@@ -183,7 +186,15 @@ class SubscriptionsActivity : Activity() {
         box.background = ColorDrawable(Color.TRANSPARENT)
     }
 
+    /** Vidéo touchée sur un profil : on la transmet au lecteur. */
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != PROFILE) return
+        if (resultCode == RESULT_OK && data != null) { setResult(RESULT_OK, data); finish() } else render()
+    }
+
     companion object {
+        private const val PROFILE = 41
         const val EXTRA_CHANNEL = "channel"
     }
 }

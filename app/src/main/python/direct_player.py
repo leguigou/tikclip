@@ -1,4 +1,4 @@
-"""One anonymous public TikTok session per clip. No browser state or persistent cache."""
+"""One TikTok session per clip: anonymous, or with the user's own TikTok cookies if they signed in. No persistent cache."""
 import re
 from urllib.parse import urlsplit
 
@@ -13,11 +13,15 @@ class Quiet:
 
 
 class Clip:
-    def __init__(self):
-        self.client = YoutubeDL(dict(
+    def __init__(self, cookies=None):
+        options = dict(
             logger=Quiet(), simulate=True, noplaylist=True, cachedir=False,
             socket_timeout=8, retries=0, extractor_retries=0,
-            format="best[ext=mp4][height<=1920]/best[ext=mp4]"))
+            format="best[ext=mp4][height<=1920]/best[ext=mp4]")
+        # Session TikTok de l'utilisateur s'il s'est connecté (fichier privé de l'app).
+        if cookies:
+            options["cookiefile"] = cookies
+        self.client = YoutubeDL(options)
         self.response = None
         self.media = None
 

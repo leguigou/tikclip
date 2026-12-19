@@ -49,6 +49,23 @@ class SettingsActivity : Activity() {
 
     private fun render() {
         body.removeAllViews()
+        val connected = fr.tikclip.direct.TikTokAccount.connected(this)
+        card(Glyph.LOGOUT, "Compte TikTok", if (connected) "Connecté · session enregistrée sur ce téléphone."
+            else "Non connecté · seuls les comptes et vidéos publics sont visibles.") { box ->
+            box.addView(kit.label(if (connected)
+                "TikClip lit les profils et vidéos avec ta session : comptes privés que tu suis, contenus réservés aux adultes. Ton mot de passe n’est jamais vu par TikClip."
+            else "Connecte-toi pour voir aussi les comptes privés que tu suis et les profils réservés aux adultes. La connexion se fait sur la page officielle de TikTok ; TikClip garde seulement la session, jamais le mot de passe.",
+                13, kit.muted).apply { setPadding(0, 0, 0, kit.dp(4)) })
+            if (connected) box.addView(link(Glyph.LOGOUT, "Se déconnecter", danger = true) {
+                kit.sheet(Glyph.LOGOUT, "Se déconnecter de TikTok ?", "La session sera effacée de ce téléphone. TikClip reviendra aux contenus publics.", "Se déconnecter") {
+                    fr.tikclip.direct.TikTokAccount.logout(this) { runOnUiThread { render() } }; true
+                }
+            }) else box.addView(link(Glyph.LINK, "Se connecter à TikTok") {
+                kit.sheet(Glyph.LINK, "Se connecter à TikTok", "TikTok n’autorise pas officiellement les apps tierces : il peut te demander une vérification, et en cas d’usage intensif limiter ton compte. La session reste sur ce téléphone et tu peux te déconnecter à tout moment.", "Continuer") {
+                    startActivityForResult(Intent(this, fr.tikclip.direct.LoginActivity::class.java), LOGIN); true
+                }
+            })
+        }
         card(Glyph.SPARK, "Apparence", null) { box ->
             box.addView(kit.label("Thème", 14, kit.muted, true).apply { setPadding(0, kit.dp(4), 0, kit.dp(8)) })
             val chips = kit.row()
@@ -69,6 +86,10 @@ class SettingsActivity : Activity() {
         card(Glyph.CHANNELS, "Abonnements", "$count compte${if (count > 1) "s" else ""} suivi${if (count > 1) "s" else ""} sur ${Channels.LIMIT}, enregistrés sur ce téléphone.") { box ->
             box.addView(switch("Photo du créateur sur la vidéo", "Avec la pastille « + » pour suivre. Lit le profil public de chaque nouveau créateur.",
                 settings.avatars) { settings.avatars = it })
+            box.addView(link(Glyph.TRASH, "Vider les profils enregistrés") {
+                fr.tikclip.direct.Profiles(this).clear(); File(cacheDir, "covers").deleteRecursively()
+                toast("Profils et vignettes effacés : ils seront relus depuis TikTok")
+            })
             box.addView(link(Glyph.LIST, "Voir mes abonnements") { startActivity(Intent(this, SubscriptionsActivity::class.java)) })
             if (count > 0) box.addView(link(Glyph.TRASH, "Retirer tous les abonnements", danger = true) {
                 kit.sheet(Glyph.TRASH, "Retirer les $count abonnements ?", "La liste « Mes comptes » sera vide. Cette action ne touche pas TikTok.", "Tout retirer") {
@@ -188,6 +209,7 @@ class SettingsActivity : Activity() {
     @Deprecated("Document provider result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == LOGIN) { render(); return }
         if (requestCode == LIKES) {
             // Vidéo choisie dans « Mes j’aime » : le lecteur la relit.
             val url = data?.getStringExtra(fr.tikclip.direct.LikesActivity.EXTRA_URL)
@@ -207,6 +229,7 @@ class SettingsActivity : Activity() {
     companion object {
         private const val EXPORT = 30
         private const val LIKES = 31
+        private const val LOGIN = 32
         const val EXTRA_LIKE_URL = "like_url"
         const val EXTRA_CHECK_UPDATE = "check_update"
     }

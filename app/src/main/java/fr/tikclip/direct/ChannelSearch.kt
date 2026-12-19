@@ -249,7 +249,7 @@ internal class ChannelSearch(
     }
 
     /** « Suivre » en dégradé ; « Abonné ✓ » en teinte douce, toucher pour se désabonner. */
-    private fun followButton(name: String, profile: Profile?, refresh: (() -> Unit)? = null): TextView {
+    fun followButton(name: String, profile: Profile?, refresh: (() -> Unit)? = null): TextView {
         fun paint(view: TextView) {
             val on = channels.isFollowed(name)
             view.text = if (on) "Abonné ✓" else "Suivre"

@@ -228,9 +228,9 @@ class DirectActivity : Activity() {
         val ring=FrameLayout(this).apply {
             background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(white)}
             setPadding(dp(2),dp(2),dp(2),dp(2))
-            contentDescription="Voir les vidéos de @$name"
+            contentDescription="Profil de @$name"
             isFocusable=true
-            setOnClickListener { showChannel(name) }
+            setOnClickListener { openProfile(name) }
         }
         val known=channels.all().firstOrNull{it.name==name}
         fun paint(url:String?){
@@ -290,6 +290,7 @@ class DirectActivity : Activity() {
         muted=settings.startMuted
         fr.tikclip.ui.LikeEffect.force=settings.animations
         channels.migrate(prefs)
+        TikTokAccount.load(this)
         personal=accounts.isNotEmpty() && prefs.getBoolean("personal",false)
         sources=PublicFeed.sources(if(personal) accounts else emptyList())
         savedInstanceState?.getStringArrayList("clips")?.let { clips.addAll(it) }
@@ -855,6 +856,28 @@ class DirectActivity : Activity() {
     }
 
     private fun openSubscriptions()=startActivityForResult(Intent(this,SubscriptionsActivity::class.java),20)
+    /** Profil complet du créateur (photo, compteurs, toutes ses vidéos). */
+    private fun openProfile(name:String)=startActivityForResult(Intent(this,ProfileActivity::class.java)
+        .putExtra(ProfileActivity.EXTRA_NAME,name).putExtra(ProfileActivity.EXTRA_CURRENT,clips.getOrNull(index)),23)
+
+    /** Vidéos choisies sur une page profil : le fil lit ce compte à partir de la vidéo touchée. */
+    private fun playProfile(data:Intent):Boolean{
+        val name=data.getStringExtra(ProfileActivity.EXTRA_NAME)?:return false
+        val urls=data.getStringArrayListExtra(ProfileActivity.EXTRA_URLS)?.takeIf{it.isNotEmpty()}?:return false
+        liked=false
+        channel=name
+        selector.text=feedLabel()
+        feedId++
+        loading=false
+        failures=0
+        discardWarm()
+        clips.clear()
+        clips.addAll(urls)
+        sources=emptyList()
+        open(urls.indexOf(data.getStringExtra(ProfileActivity.EXTRA_START)).coerceAtLeast(0))
+        return true
+    }
+
     private fun openLikes()=startActivityForResult(Intent(this,LikesActivity::class.java),22)
     private fun openSettings()=startActivityForResult(Intent(this,fr.tikclip.SettingsActivity::class.java),21)
 
@@ -915,6 +938,12 @@ class DirectActivity : Activity() {
             data?.getStringExtra(SubscriptionsActivity.EXTRA_CHANNEL)?.takeIf{resultCode==RESULT_OK}?.let(::showChannel)
             return
         }
+        if(requestCode==23){
+            followState()
+            if(resultCode==RESULT_OK && data!=null) playProfile(data)
+            return
+        }
+        if(requestCode==20 && resultCode==RESULT_OK && data!=null && playProfile(data)){ followState(); return }
         if(requestCode==22){
             likeState()
             val url=data?.getStringExtra(LikesActivity.EXTRA_URL)?.takeIf{resultCode==RESULT_OK}
@@ -927,6 +956,7 @@ class DirectActivity : Activity() {
             data?.getStringExtra(fr.tikclip.SettingsActivity.EXTRA_LIKE_URL)?.let { url ->
                 if(settings.theme==themeAtStart){ showLikes(url); return } else { liked=true; clips.clear(); clips.addAll(likes.all().map{it.url}); index=clips.indexOf(url).coerceAtLeast(0) }
             }
+            TikTokAccount.load(this)
             if(settings.theme!=themeAtStart){recreate();return}
             fr.tikclip.ui.LikeEffect.force=settings.animations
             followState()

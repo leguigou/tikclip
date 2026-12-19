@@ -109,6 +109,9 @@ internal object PublicFeed {
         }
     }
 
+    /** En-tête Cookie de la session TikTok (voir TikTokAccount), ou null : lecture anonyme. */
+    @Volatile var cookie:String? = null
+
     fun fetch(name:String):List<String> {
         val html = download(if (name.isEmpty()) "/foryou?lang=fr" else "/embed/@$name")
         return if (name.isEmpty()) discovery(html) else profile(html,name)
@@ -121,6 +124,8 @@ internal object PublicFeed {
             conn.readTimeout = 6000
             conn.instanceFollowRedirects = false
             conn.setRequestProperty("Accept-Language","fr-FR,fr;q=0.9")
+            // Session TikTok de l’utilisateur s’il s’est connecté : profils réservés aux abonnés ou aux adultes.
+            cookie?.let { conn.setRequestProperty("Cookie",it) }
             if (conn.responseCode != 200) throw HttpStatus(conn.responseCode)
             conn.inputStream.bufferedReader().use { reader ->
                 val data = CharArray(1_000_000)

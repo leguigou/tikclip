@@ -26,7 +26,7 @@ internal class ClipSession(context: Context) {
 
     init {
         if (!Python.isStarted()) Python.start(AndroidPlatform(context))
-        clip = checkNotNull(Python.getInstance().getModule("direct_player").callAttr("Clip"))
+        clip = checkNotNull(Python.getInstance().getModule("direct_player").callAttr("Clip",TikTokAccount.cookieFile(context)))
     }
 
     fun resolve(link: String) = clip.callAttr("resolve",link).toString()
