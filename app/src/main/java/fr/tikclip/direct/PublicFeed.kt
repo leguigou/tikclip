@@ -27,7 +27,8 @@ internal object PublicFeed {
     fun accounts(text:String):List<String> = text.trim().split(Regex("""[\s,;]+"""))
         .filter { it.isNotEmpty() }.map {
             val name = requireNotNull(handle.matchEntire(it)).groupValues[1].lowercase()
-            require(!name.endsWith('.') && ".." !in name)
+            // TikTok accepte les points consécutifs (ex. « hey..465 ») mais pas un point final.
+            require(!name.endsWith('.'))
             name
         }.distinct().also { require(it.size <= 50) }
 

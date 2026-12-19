@@ -8,7 +8,7 @@ class PublicFeedTest {
         assertEquals(listOf("user.1","other"), PublicFeed.accounts(
             "@User.1, https://www.tiktok.com/@other?lang=fr\nuser.1"))
         assertTrue(PublicFeed.accounts("  ").isEmpty())
-        for (invalid in listOf("https://example.com/@user","@a/video/1","a..b","@","@end.",
+        for (invalid in listOf("https://example.com/@user","@a/video/1","@","@end.",
             (1..51).joinToString(","){"user$it"})) {
             assertTrue(runCatching { PublicFeed.accounts(invalid) }.isFailure)
         }
@@ -27,6 +27,8 @@ class PublicFeedTest {
     @Test fun searchAcceptsHandleOrProfileLink() {
         assertEquals("zachking",PublicFeed.handle("  @ZachKing "))
         assertEquals("nasa",PublicFeed.handle("https://www.tiktok.com/@nasa?lang=fr"))
+        assertEquals("hey..465",PublicFeed.handle("@hey..465"))
+        assertNull(PublicFeed.handle("nom."))
         assertNull(PublicFeed.handle("deux mots"))
         assertNull(PublicFeed.handle("https://example.com/@nasa"))
         assertNull(PublicFeed.handle(""))
