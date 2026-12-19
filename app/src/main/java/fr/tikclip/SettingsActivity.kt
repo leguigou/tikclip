@@ -53,8 +53,8 @@ class SettingsActivity : Activity() {
         card(Glyph.LOGOUT, "Compte TikTok", if (connected) "Connecté · session enregistrée sur ce téléphone."
             else "Non connecté · seuls les comptes et vidéos publics sont visibles.") { box ->
             box.addView(kit.label(if (connected)
-                "TikClip lit les profils et vidéos avec ta session : comptes privés que tu suis, contenus réservés aux adultes. Ton mot de passe n’est jamais vu par TikClip."
-            else "Connecte-toi pour voir aussi les comptes privés que tu suis et les profils réservés aux adultes. La connexion se fait sur la page officielle de TikTok ; TikClip garde seulement la session, jamais le mot de passe.",
+                "TikClip lit les profils et vidéos avec ta session : fil « Pour toi » avec tes recommandations, comptes privés que tu suis, contenus réservés aux adultes. Ton mot de passe n’est jamais vu par TikClip."
+            else "Connecte-toi pour avoir tes recommandations « Pour toi » et voir aussi les comptes privés que tu suis et les profils réservés aux adultes. La connexion se fait sur la page officielle de TikTok ; TikClip garde seulement la session, jamais le mot de passe.",
                 13, kit.muted).apply { setPadding(0, 0, 0, kit.dp(4)) })
             if (connected) box.addView(link(Glyph.LOGOUT, "Se déconnecter", danger = true) {
                 kit.sheet(Glyph.LOGOUT, "Se déconnecter de TikTok ?", "La session sera effacée de ce téléphone. TikClip reviendra aux contenus publics.", "Se déconnecter") {
@@ -78,6 +78,14 @@ class SettingsActivity : Activity() {
         }
         card(Glyph.PLAY, "Lecture", null) { box ->
             box.addView(switch("Démarrer sans le son", "Le son s’active ensuite depuis le menu ⋯.", settings.startMuted) { settings.startMuted = it })
+            box.addView(switch("Masquer les vidéos déjà vues", "Dans Pour toi / Découvrir et Mes comptes. Une vidéo compte comme vue dès sa première image.",
+                settings.hideSeen) { settings.hideSeen = it })
+            val seen = fr.tikclip.direct.History(this).count()
+            if (seen > 0) box.addView(link(Glyph.HISTORY, "Effacer l’historique ($seen vidéo${if (seen > 1) "s" else ""} vue${if (seen > 1) "s" else ""})") {
+                kit.sheet(Glyph.HISTORY, "Effacer l’historique ?", "Les vidéos déjà vues pourront de nouveau être proposées.", "Effacer") {
+                    fr.tikclip.direct.History(this).clear(); render(); true
+                }
+            })
             box.addView(switch("Préparer la vidéo suivante", "Démarrage plus rapide, un peu plus de données mobiles.", settings.preload) { settings.preload = it })
             box.addView(kit.label("En pause : ‹ et › avancent d’une image, maintenus ils défilent. Glisser le doigt horizontalement sur la vidéo fait défiler plusieurs images.",
                 13, kit.muted).apply { setPadding(0, kit.dp(10), 0, 0) })

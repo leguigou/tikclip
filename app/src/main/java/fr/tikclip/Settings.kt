@@ -23,6 +23,11 @@ internal class Settings(context: Context) {
         set(value) = prefs.edit().putBoolean("animations", value).apply()
 
     /** Préparer la vidéo suivante en arrière-plan (plus rapide, consomme un peu plus de données). */
+    /** Ne plus reproposer les vidéos déjà vues dans Découvrir / Pour toi et Mes comptes. */
+    var hideSeen: Boolean
+        get() = prefs.getBoolean("hide_seen", true)
+        set(value) = prefs.edit().putBoolean("hide_seen", value).apply()
+
     var preload: Boolean
         get() = prefs.getBoolean("preload", true)
         set(value) = prefs.edit().putBoolean("preload", value).apply()

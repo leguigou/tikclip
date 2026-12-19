@@ -30,6 +30,17 @@ class DirectActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("public-feed",MODE_PRIVATE) }
     private val channels by lazy { Channels(this) }
     private val likes by lazy { Likes(this) }
+    private val profiles by lazy { Profiles(this) }
+    /** Toutes les vidéos du compte ouvert ont été chargées. */
+    private var channelEnd=false
+    private val history by lazy { History(this) }
+    /** Recommandations « Pour toi » du compte connecté (page TikTok cachée). */
+    private var forYou:ForYou?=null
+    private fun connected()=TikTokAccount.connected(this)
+    /** Fil Découvrir : recommandations du compte s’il est connecté, sinon vidéos publiques. */
+    private fun feedSources(mine:Boolean)=if(mine) PublicFeed.sources(accounts) else if(connected()) listOf("") else PublicFeed.sources(emptyList())
+    /** Les vidéos déjà vues sont écartées de Découvrir / Pour toi et de Mes comptes (réglage). */
+    private fun hideSeen()=settings.hideSeen && channel==null && !liked
     // Fil « Mes j’aime » : les vidéos aimées, sans chargement de suite.
     private var liked = false
     private lateinit var heart:Triple<FrameLayout,ImageView,TextView>
@@ -100,7 +111,7 @@ class DirectActivity : Activity() {
 
     private val white = Color.WHITE
     private fun author(url:String) = url.substringAfter("/@","").substringBefore("/")
-    private fun feedLabel() = if(liked) "Mes j’aime" else channel?.let { "@$it" } ?: if(personal) "Mes comptes" else "Découvrir"
+    private fun feedLabel() = if(liked) "Mes j’aime" else channel?.let { "@$it" } ?: if(personal) "Mes comptes" else if(connected()) "Pour toi" else "Découvrir"
 
     /** Texte posé sur la vidéo : blanc avec une ombre douce pour rester lisible sur une image claire. */
     private fun overlayText(size:Int,bold:Boolean=false) = kit.label("",size,white,bold).apply {
@@ -292,7 +303,7 @@ class DirectActivity : Activity() {
         channels.migrate(prefs)
         TikTokAccount.load(this)
         personal=accounts.isNotEmpty() && prefs.getBoolean("personal",false)
-        sources=PublicFeed.sources(if(personal) accounts else emptyList())
+        sources=feedSources(personal)
         savedInstanceState?.getStringArrayList("clips")?.let { clips.addAll(it) }
         savedInstanceState?.getStringArrayList("sources")?.let { sources=it }
         channel=savedInstanceState?.getString("channel")
@@ -409,7 +420,7 @@ class DirectActivity : Activity() {
                     switched=true
                     when {
                         e2.y<e1.y && index<clips.lastIndex -> open(index+1)
-                        e2.y<e1.y && (loading || sources.isNotEmpty()) -> {
+                        e2.y<e1.y && (loading || sources.isNotEmpty() || (channel!=null && !channelEnd)) -> {
                             advance=true
                             toast("Chargement de la suite…")
                             more()
@@ -444,7 +455,7 @@ class DirectActivity : Activity() {
     }
     override fun onStart(){super.onStart();active=true;open(index);viewport.removeCallbacks(ticker);viewport.post(ticker)}
     override fun onResume(){super.onResume();updates.resume()}
-    override fun onDestroy(){updates.close();super.onDestroy()}
+    override fun onDestroy(){updates.close();forYou?.close();super.onDestroy()}
     override fun onPause(){player?.pause();super.onPause()}
     override fun onStop(){
         active=false
@@ -464,7 +475,7 @@ class DirectActivity : Activity() {
 
     private fun chooseFeed(){
         kit.options("Fil TikTok",listOf(
-            Triple(Glyph.SPARK,"Découvrir · vidéos publiques"){reset(false)},
+            Triple(Glyph.SPARK,if(connected())"Pour toi · recommandations de ton compte" else "Découvrir · vidéos publiques"){reset(false)},
             Triple(Glyph.CHANNELS,"Mes comptes · ${accounts.size}"){if(accounts.isEmpty())editAccounts() else reset(true)},
             Triple(Glyph.HEART_FILLED,"Mes j’aime · ${likes.count()}"){showLikes(null)},
             Triple(Glyph.SEARCH,"Chercher une chaîne"){search.show()},
@@ -565,8 +576,10 @@ class DirectActivity : Activity() {
 
     /** Fil d’un seul compte, ouvert depuis la recherche. Découvrir ou Mes comptes le referment. */
     private fun showChannel(name:String){
+        channelEnd=false
         liked=false
         channel=name
+        channelEnd=false
         selector.text=feedLabel()
         feedId++
         loading=false
@@ -588,7 +601,7 @@ class DirectActivity : Activity() {
         failures=0
         discardWarm()
         clips.clear()
-        sources=PublicFeed.sources(if(mine) accounts else emptyList())
+        sources=feedSources(mine)
         open(0)
     }
 
@@ -600,13 +613,21 @@ class DirectActivity : Activity() {
     }
 
     private fun more(){
-        if(loading || !active || sources.isEmpty())return
+        if(loading || !active)return
+        channel?.let { moreFromProfile(it); return }
+        if(sources.isEmpty())return
         loading=true
         val id=feedId
         val batch=sources.take(3)
         val results=mutableMapOf<String,List<String>>()
         for(name in batch) discovery.execute {
-            val links=try { PublicFeed.fetch(name) } catch(_:Exception){emptyList()}
+            val links=try {
+                if(name.isEmpty() && !personal && connected()){
+                    // Recommandations du compte ; repli sur le fil public si TikTok n’envoie rien.
+                    val fy=forYou ?: ForYou(this,window.decorView.findViewById(android.R.id.content)).also{forYou=it}
+                    fy.take(15,15000).ifEmpty { PublicFeed.fetch(name) }
+                } else PublicFeed.fetch(name)
+            } catch(_:Exception){emptyList()}
             runOnUiThread {
                 if(id!=feedId || !active)return@runOnUiThread
                 results[name]=links
@@ -615,11 +636,13 @@ class DirectActivity : Activity() {
                 sources=sources.drop(batch.size)
                 val old=clips.size
                 val pages=batch.map { results.getValue(it) }
-                if(!personal && "" in results){
+                if(!personal && "" in results && connected()) sources=listOf("")
+                else if(!personal && "" in results){
                     val authors=results.getValue("").map { it.substringAfter("/@").substringBefore("/") }
                     sources=(authors.filterNot { it in batch }+sources).distinct()
                 }
                 val seen=clips.mapNotNull { Links.id(it) }.toMutableSet()
+                if(hideSeen()) seen.addAll(history.ids())
                 for(row in 0 until pages.maxOf{it.size}){
                     for(list in pages){
                         val url=list.getOrNull(row)?:continue
@@ -632,10 +655,64 @@ class DirectActivity : Activity() {
                     if(sources.isNotEmpty() && ++failures<3){more();return@runOnUiThread}
                     advance=false
                     failures=0
-                    if(clips.isEmpty())status.text="Aucune vidéo accessible · Toucher pour réessayer"
-                    else toast("Aucune nouvelle vidéo accessible")
+                    val all=if(hideSeen())"Tu as déjà vu toutes les vidéos disponibles" else "Aucune vidéo accessible"
+                    if(clips.isEmpty())status.text="$all · Toucher pour réessayer"
+                    else toast(if(hideSeen())"Tu as déjà vu toutes les vidéos disponibles" else "Aucune nouvelle vidéo accessible")
                 }else{
                     failures=0
+                    label()
+                    if(old==0 || advance)open(old) else if(ready)preload()
+                }
+            }
+        }
+    }
+
+    /**
+     * Fil d’un compte : ses vidéos enregistrées (profiles.db), puis les pages suivantes lues sur TikTok
+     * au fur et à mesure qu’on descend, jusqu’à la plus ancienne. Repli sur la page publique du compte si besoin.
+     */
+    private fun moreFromProfile(name:String){
+        if(channelEnd)return
+        loading=true
+        val id=feedId
+        val have=clips.toSet()
+        discovery.execute {
+            val fresh=runCatching {
+                fun unseen()=profiles.clips(name).map{it.url}.filter{it !in have}
+                var next=unseen()
+                var account=profiles.account(name)
+                if(next.isEmpty() && account?.secUid==null){
+                    val read=Profiles.fetchAccount(this,name)
+                    profiles.saveAccount(if(read.secUid==null && account?.secUid!=null) read.copy(secUid=account.secUid) else read)
+                    account=profiles.account(name)
+                }
+                if(next.isEmpty() && account?.secUid!=null && !account.complete){
+                    var cursor=account.cursor
+                    var page:ClipPage
+                    var tries=0
+                    do {
+                        page=Profiles.fetchClips(this,account,cursor)
+                        profiles.saveClips(page.items)
+                        cursor=page.cursor
+                        next=unseen()
+                    } while(next.isEmpty() && page.more && ++tries<6)
+                    profiles.progress(name,cursor,!page.more)
+                }
+                if(next.isEmpty() && account?.secUid==null) PublicFeed.fetch(name).filter{it !in have} to true
+                else next to (profiles.account(name)?.complete==true)
+            }.getOrElse { (runCatching{PublicFeed.fetch(name)}.getOrDefault(emptyList()).filter{it !in have}) to true }
+            runOnUiThread {
+                if(id!=feedId || !active)return@runOnUiThread
+                loading=false
+                val (urls,done)=fresh
+                val old=clips.size
+                clips.addAll(urls.filter{it !in clips})
+                if(done || old==clips.size) channelEnd=old==clips.size || done
+                if(old==clips.size){
+                    advance=false
+                    if(clips.isEmpty())status.text="Aucune vidéo accessible pour @$name · Toucher pour réessayer"
+                    else if(index>=clips.lastIndex) toast("Fin des vidéos de @$name")
+                }else{
                     label()
                     if(old==0 || advance)open(old) else if(ready)preload()
                 }
@@ -683,8 +760,9 @@ class DirectActivity : Activity() {
             buttons.visibility=View.INVISIBLE
             texture.alpha=0f
             status.text="Chargement des vidéos publiques…"
+            channelEnd=false
             if(liked){ status.text="Aucune vidéo aimée · Touche le cœur d’une vidéo"; return }
-            if(sources.isEmpty())sources=channel?.let(::listOf) ?: PublicFeed.sources(if(personal)accounts else emptyList())
+            if(sources.isEmpty())sources=channel?.let(::listOf) ?: feedSources(personal)
             more()
             return
         }
@@ -755,6 +833,7 @@ class DirectActivity : Activity() {
                 if(player!==p || ready)return
                 firstMs=elapsed()
                 ready=true
+                history.mark(currentId)
                 texture.alpha=1f
                 buttons.visibility=View.VISIBLE
                 status.text="${width} × $height   ·   Première image $firstMs ms"
@@ -873,6 +952,7 @@ class DirectActivity : Activity() {
         discardWarm()
         clips.clear()
         clips.addAll(urls)
+        channelEnd=false
         sources=emptyList()
         open(urls.indexOf(data.getStringExtra(ProfileActivity.EXTRA_START)).coerceAtLeast(0))
         return true
@@ -935,6 +1015,8 @@ class DirectActivity : Activity() {
         super.onActivityResult(requestCode,resultCode,data)
         if(requestCode==20){
             followState()
+            // Vidéo touchée sur un profil ouvert depuis Abonnements : on la lit, avec toutes celles du compte.
+            if(resultCode==RESULT_OK && data!=null && playProfile(data)) return
             data?.getStringExtra(SubscriptionsActivity.EXTRA_CHANNEL)?.takeIf{resultCode==RESULT_OK}?.let(::showChannel)
             return
         }
@@ -943,7 +1025,6 @@ class DirectActivity : Activity() {
             if(resultCode==RESULT_OK && data!=null) playProfile(data)
             return
         }
-        if(requestCode==20 && resultCode==RESULT_OK && data!=null && playProfile(data)){ followState(); return }
         if(requestCode==22){
             likeState()
             val url=data?.getStringExtra(LikesActivity.EXTRA_URL)?.takeIf{resultCode==RESULT_OK}
@@ -958,6 +1039,8 @@ class DirectActivity : Activity() {
             }
             TikTokAccount.load(this)
             if(settings.theme!=themeAtStart){recreate();return}
+            // Connexion ou déconnexion : Découvrir devient « Pour toi » (ou l’inverse).
+            if(!personal && channel==null && !liked && selector.text!=feedLabel()) reset(false)
             fr.tikclip.ui.LikeEffect.force=settings.animations
             followState()
             return
