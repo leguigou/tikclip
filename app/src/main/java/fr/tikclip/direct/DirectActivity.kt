@@ -39,6 +39,19 @@ class DirectActivity : Activity() {
     private val history by lazy { History(this) }
     /** Recommandations « Pour toi » du compte connecté (page TikTok cachée). */
     private var forYou:ForYou?=null
+    /** Fil d’un hashtag (« #nom ») ou des vidéos similaires à une vidéo (« ~lien »), lu par une page TikTok cachée. */
+    private var topic:String?=null
+    private var topicFeed:ForYou?=null
+    /** Goûts (j’aime, vidéos vues jusqu’au bout, hashtags) mélangés à « Pour toi ». */
+    private val mixer by lazy { Mixer(this) }
+    private var mixCount=0
+    private var completedId=""
+    private lateinit var caption:TextView
+    /** Liste noire : profils masqués avec le pouce vers le bas. */
+    private val blocked by lazy { Blocked(this) }
+    private lateinit var dislike:Triple<FrameLayout,ImageView,TextView>
+    private fun allowed(url:String)=!blocked.isBlocked(author(url))
+    private var tagTapped=false
     private fun connected()=TikTokAccount.connected(this)
     /** Fil Découvrir : recommandations du compte s’il est connecté, sinon vidéos publiques. */
     private fun feedSources(mine:Boolean)=if(mine) PublicFeed.sources(accounts) else if(connected()) listOf("") else PublicFeed.sources(emptyList())
@@ -88,6 +101,11 @@ class DirectActivity : Activity() {
         override fun run(){
             val p=player
             timeline.update(if(p!=null && ready) p.currentPosition/1000.0 else 0.0, if(p!=null && ready && p.duration>0) p.duration/1000.0 else 0.0)
+            // Vidéo regardée jusqu’au bout (ou presque) : elle nourrit le mélange de « Pour toi ».
+            if(p!=null && ready && p.duration>3000 && p.currentPosition>=p.duration*85/100 && currentId.isNotEmpty() && completedId!=currentId){
+                completedId=currentId
+                clips.getOrNull(index)?.let { mixer.seed(it,Covers.get(currentId)?.text,1) }
+            }
             if(active) viewport.postDelayed(this,250)
         }
     }
@@ -117,7 +135,7 @@ class DirectActivity : Activity() {
 
     private val white = Color.WHITE
     private fun author(url:String) = url.substringAfter("/@","").substringBefore("/")
-    private fun feedLabel() = if(liked) "Mes j’aime" else channel?.let { "@$it" } ?: if(personal) "Mes comptes" else if(connected()) "Pour toi" else "Découvrir"
+    private fun feedLabel() = if(liked) "Mes j’aime" else channel?.let { "@$it" } ?: topic?.let { if(it.startsWith("#")) it else "Vidéos similaires" } ?: if(personal) "Mes comptes" else if(connected()) "Pour toi" else "Découvrir"
 
     /** Texte posé sur la vidéo : blanc avec une ombre douce pour rester lisible sur une image claire. */
     private fun overlayText(size:Int,bold:Boolean=false) = kit.label("",size,white,bold).apply {
@@ -242,6 +260,8 @@ class DirectActivity : Activity() {
         avatarHolder.removeAllViews()
         val name=clips.getOrNull(index)?.let(::author).orEmpty()
         avatarHolder.visibility=if(name.isEmpty())View.INVISIBLE else View.VISIBLE
+        if(::dislike.isInitialized) dislike.first.parent.let { (it as View).visibility=
+            if(name.isEmpty() || channels.isFollowed(name) || channel!=null || liked) View.GONE else View.VISIBLE }
         if(name.isEmpty())return
         val ring=FrameLayout(this).apply {
             background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(white)}
@@ -373,11 +393,27 @@ class DirectActivity : Activity() {
         // Cœur J’aime : la vidéo rejoint « Mes j’aime » pour la revoir plus tard.
         heart=buttons.railAction(Glyph.HEART,"J’aime","J’aime"){toggleLike()}
         heart.first.setOnLongClickListener { openLikes(); true }
+        // Pouce vers le bas : masque le profil (seulement pour un compte que l’on ne suit pas).
+        dislike=buttons.railAction(Glyph.DISLIKE,"Pas intéressé","Pas intéressé : masquer ce profil"){blockCurrent()}
         pngButton=buttons.railAction(Glyph.CAMERA,"PNG","Enregistrer l’image en PNG"){capture(pngButton)}.first
         chrome.addView(buttons,FrameLayout.LayoutParams(dp(72),-2,Gravity.END or Gravity.BOTTOM).apply{bottomMargin=dp(60)})
         val info=kit.column().apply { setPadding(dp(16),0,0,dp(20)) }
         number=overlayText(16,true).apply { maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END }
         info.addView(number)
+        // Légende de la vidéo : les #hashtags ouvrent le fil de ce hashtag ; un toucher sur le texte la déplie.
+        caption=overlayText(14).apply {
+            maxLines=2
+            ellipsize=android.text.TextUtils.TruncateAt.END
+            setPadding(0,dp(4),0,0)
+            movementMethod=android.text.method.LinkMovementMethod.getInstance()
+            highlightColor=Color.TRANSPARENT
+            visibility=View.GONE
+            setOnClickListener {
+                if(tagTapped){ tagTapped=false; return@setOnClickListener }
+                maxLines=if(maxLines==2) 10 else 2
+            }
+        }
+        info.addView(caption)
         status=overlayText(13).apply {
             alpha=.85f
             setPadding(0,dp(4),0,0)
@@ -465,7 +501,7 @@ class DirectActivity : Activity() {
     }
     override fun onStart(){super.onStart();active=true;open(index);viewport.removeCallbacks(ticker);viewport.post(ticker)}
     override fun onResume(){super.onResume();updates.resume()}
-    override fun onDestroy(){updates.close();forYou?.close();super.onDestroy()}
+    override fun onDestroy(){updates.close();forYou?.close();topicFeed?.close();super.onDestroy()}
     override fun onPause(){player?.pause();super.onPause()}
     override fun onStop(){
         active=false
@@ -508,7 +544,7 @@ class DirectActivity : Activity() {
         }
     }
 
-    private fun refresh()=if(liked) showLikes(clips.getOrNull(index)) else channel?.let(::showChannel) ?: reset(personal)
+    private fun refresh()=if(liked) showLikes(clips.getOrNull(index)) else channel?.let(::showChannel) ?: topic?.let(::playTopic) ?: reset(personal)
 
     /** Relit les vidéos aimées, en commençant par [start] si elle est donnée. */
     private fun showLikes(start:String?){
@@ -516,6 +552,7 @@ class DirectActivity : Activity() {
         if(all.isEmpty()){ openLikes(); return }
         liked=true
         channel=null
+        leaveTopic()
         selector.text=feedLabel()
         feedId++
         loading=false
@@ -530,6 +567,21 @@ class DirectActivity : Activity() {
     private fun currentLikeId()=clips.getOrNull(index)?.let{ Links.id(it) ?: it.substringAfterLast('/').substringBefore('?') }.orEmpty()
 
     /** Cœur de la colonne : blanc vide, ou rose plein quand la vidéo est aimée. */
+    /** Masque le créateur de la vidéo : ses vidéos sont retirées du fil et ne seront plus proposées. */
+    private fun blockCurrent(){
+        val url=clips.getOrNull(index)?:return
+        val name=author(url)
+        if(name.isEmpty() || channels.isFollowed(name))return
+        blocked.block(name)
+        fr.tikclip.ui.LikeEffect.play(dislike.first,true,kit.effectColors(),kit.muted)
+        val removed=clips.withIndex().filter{ it.index>index && author(it.value)==name }.map{it.value}
+        clips.removeAll(removed.toSet())
+        kit.actionBanner("Profil masqué","@$name ne sera plus proposé","Annuler",Glyph.BACK,{
+            blocked.unblock(name); followState()
+        },bottom=88,end=84)
+        if(index<clips.lastIndex) open(index+1) else { advance=true; label(); more() }
+    }
+
     private fun likeState(){
         if(!::heart.isInitialized)return
         val on=likes.isLiked(currentLikeId())
@@ -552,6 +604,7 @@ class DirectActivity : Activity() {
 
     private fun like(url:String,id:String){
         likes.like(id,url,author(url))
+        mixer.seed(url,Covers.get(id)?.text,2)
         // Vignette pour la page « Mes j’aime » : l’image affichée à cet instant, réduite.
         if(ready && texture.width>0 && texture.alpha>0f){
             val w=270
@@ -586,6 +639,7 @@ class DirectActivity : Activity() {
 
     /** Fil d’un seul compte, ouvert depuis la recherche. Découvrir ou Mes comptes le referment. */
     private fun showChannel(name:String){
+        leaveTopic()
         channelEnd=false
         liked=false
         channel=name
@@ -601,6 +655,7 @@ class DirectActivity : Activity() {
     }
 
     private fun reset(mine:Boolean){
+        leaveTopic()
         personal=mine
         liked=false
         channel=null
@@ -620,9 +675,89 @@ class DirectActivity : Activity() {
     private fun label(){
         number.text=if(clips.isEmpty()) "" else
             clips[index].substringAfter("/@","TikTok").substringBefore("/").let { "@$it  ·  ${index+1}/${clips.size}" }
+        showCaption(clips.getOrNull(index)?.let { Links.id(it) }?.let { id -> Covers.get(id)?.text ?: profiles.clip(id)?.text })
         followState()
         likeState()
         grid?.sync()
+    }
+
+    /** Légende avec ses #hashtags cliquables (fil du hashtag). */
+    private fun showCaption(text:String?){
+        val value=text?.trim().orEmpty()
+        caption.visibility=if(value.isEmpty()) View.GONE else View.VISIBLE
+        caption.maxLines=2
+        val spans=android.text.SpannableString(value)
+        Regex("""#([\p{L}\p{N}_]{2,40})""").findAll(value).forEach { m ->
+            val tag=m.groupValues[1]
+            spans.setSpan(object:android.text.style.ClickableSpan(){
+                override fun onClick(widget:View){ tagTapped=true; playTopic("#"+tag.lowercase(java.util.Locale.ROOT)) }
+                override fun updateDrawState(ds:android.text.TextPaint){ ds.color=white; ds.isFakeBoldText=true; ds.isUnderlineText=false }
+            },m.range.first,m.range.last+1,android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        caption.text=spans
+    }
+
+    /** Fil des vidéos d’un hashtag (« #nom ») ou similaires à une vidéo (« ~lien ») : page TikTok cachée, défilement infini. */
+    private fun playTopic(value:String){
+        leaveTopic()
+        topic=value
+        liked=false
+        channel=null
+        selector.text=feedLabel()
+        feedId++
+        loading=false
+        failures=0
+        discardWarm()
+        clips.clear()
+        sources=emptyList()
+        open(0)
+    }
+
+    private fun leaveTopic(){
+        topic=null
+        topicFeed?.close()
+        topicFeed=null
+    }
+
+    private fun moreFromTopic(value:String){
+        loading=true
+        val id=feedId
+        val host=window.decorView.findViewById<ViewGroup>(android.R.id.content)
+        val feed=topicFeed ?: (if(value.startsWith("#")) ForYou.tag(this,host,value.drop(1)) else ForYou.related(this,host,value.drop(1))).also{topicFeed=it}
+        discovery.execute {
+            val links=runCatching{feed.take(15,20000)}.getOrDefault(emptyList())
+            runOnUiThread {
+                if(id!=feedId || !active)return@runOnUiThread
+                loading=false
+                val seen=clips.mapNotNull { Links.id(it) }.toMutableSet()
+                if(settings.hideSeen) seen.addAll(history.ids())
+                val old=clips.size
+                links.forEach { if(allowed(it) && seen.add(it.substringAfterLast('/'))) clips.add(it) }
+                if(old==clips.size){
+                    if(links.isNotEmpty() && ++failures<4){ more(); return@runOnUiThread }
+                    advance=false
+                    failures=0
+                    val what=if(value.startsWith("#")) value else "les vidéos similaires"
+                    val text=if(links.isEmpty()) "Aucune vidéo reçue pour $what"+(if(connected()) "" else " · connecte ton compte TikTok dans les paramètres")
+                        else "Tu as déjà vu toutes les vidéos reçues pour $what"
+                    if(clips.isEmpty()) status.text="$text · Toucher pour réessayer" else toast(text)
+                } else {
+                    failures=0
+                    label()
+                    if(old==0 || advance)open(old) else if(ready)preload()
+                }
+            }
+        }
+    }
+
+    /** Vidéos proches de tes goûts (similaires à une vidéo aimée ou vue jusqu’au bout, ou d’un hashtag préféré). */
+    private fun mixLinks(host:ViewGroup):List<String>{
+        val source=mixer.next() ?: return emptyList()
+        val feed=when(source){
+            is Mixer.Source.Related -> ForYou.related(this,host,source.url)
+            is Mixer.Source.Tag -> ForYou.tag(this,host,source.name)
+        }
+        return try { feed.take(8,15000) } finally { feed.close() }
     }
 
     /** Grille des miniatures de toutes les chaînes suivies : la base tout de suite, puis les nouveautés. */
@@ -641,6 +776,7 @@ class DirectActivity : Activity() {
 
     /** Vidéo touchée dans la grille : le fil Mes comptes reprend à partir d’elle. */
     private fun playLibrary(i:Int){
+        leaveTopic()
         personal=true
         liked=false
         channel=null
@@ -696,6 +832,7 @@ class DirectActivity : Activity() {
     private fun more(){
         if(loading || !active)return
         channel?.let { moreFromProfile(it); return }
+        topic?.let { moreFromTopic(it); return }
         if(personal && !liked){ moreFromLibrary(); return }
         if(sources.isEmpty())return
         loading=true
@@ -706,8 +843,17 @@ class DirectActivity : Activity() {
             val links=try {
                 if(name.isEmpty() && !personal && connected()){
                     // Recommandations du compte ; repli sur le fil public si TikTok n’envoie rien.
-                    val fy=forYou ?: ForYou(this,window.decorView.findViewById(android.R.id.content)).also{forYou=it}
-                    fy.take(15,15000).ifEmpty { PublicFeed.fetch(name) }
+                    val host=window.decorView.findViewById<ViewGroup>(android.R.id.content)
+                    val fy=forYou ?: ForYou(this,host).also{forYou=it}
+                    // Une fois sur deux, des vidéos proches de tes goûts sont glissées dans « Pour toi ».
+                    val mix=if(settings.mixTastes && mixCount++%2==0) discovery.submit<List<String>>{ runCatching{mixLinks(host)}.getOrDefault(emptyList()) } else null
+                    val main=fy.take(15,15000)
+                    val extra=runCatching{mix?.get(20,java.util.concurrent.TimeUnit.SECONDS)}.getOrNull().orEmpty()
+                    val merged=ArrayList<String>()
+                    val rest=extra.iterator()
+                    main.forEachIndexed { i,url -> merged+=url; if(i%2==1 && rest.hasNext()) merged+=rest.next() }
+                    rest.forEach { merged+=it }
+                    merged.ifEmpty { PublicFeed.fetch(name) }
                 } else PublicFeed.fetch(name)
             } catch(_:Exception){emptyList()}
             runOnUiThread {
@@ -728,7 +874,7 @@ class DirectActivity : Activity() {
                 for(row in 0 until pages.maxOf{it.size}){
                     for(list in pages){
                         val url=list.getOrNull(row)?:continue
-                        if(seen.add(url.substringAfterLast('/')))clips.add(url)
+                        if(allowed(url) && seen.add(url.substringAfterLast('/')))clips.add(url)
                     }
                 }
                 val missing=batch.filter { results.getValue(it).isEmpty() }
@@ -811,7 +957,10 @@ class DirectActivity : Activity() {
             warm?.second?.release()
             warm=null
             val clip=runCatching { ClipSession(applicationContext) }.getOrNull()?:return@execute
-            if(runCatching{clip.resolve(next)}.getOrNull()=="ok" && token==generation) warm=next to clip
+            if(runCatching{clip.resolve(next)}.getOrNull()=="ok" && token==generation){
+                warm=next to clip
+                clip.text().takeIf{it.isNotBlank()}?.let { Covers.put(Links.id(next).orEmpty(),null,it,null) }
+            }
             else clip.release()
         }
     }
@@ -872,7 +1021,9 @@ class DirectActivity : Activity() {
                     val resolved=Links.resolveVideo(url)?.second
                     if(resolved==null) "invalid_link" else {
                         clip=ClipSession(applicationContext)
-                        if(token==generation) clip.resolve(resolved) else "cancelled"
+                        (if(token==generation) clip.resolve(resolved) else "cancelled").also { r ->
+                            if(r=="ok") clip.text().takeIf{it.isNotBlank()}?.let { Covers.put(Links.id(url).orEmpty(),null,it,null) }
+                        }
                     }
                 }
             }catch(e:Exception){
@@ -890,6 +1041,7 @@ class DirectActivity : Activity() {
                 if(result!="ok" || opened==null) fail(result)
                 else {
                     record("resolved")
+                    if(caption.visibility!=View.VISIBLE) Covers.get(currentId)?.text?.let(::showCaption)
                     status.text="Lecture native · lien résolu en $resolveMs ms"
                     startPlayer(opened)
                 }
@@ -1025,6 +1177,7 @@ class DirectActivity : Activity() {
     private fun playProfile(data:Intent):Boolean{
         val name=data.getStringExtra(ProfileActivity.EXTRA_NAME)?:return false
         val urls=data.getStringArrayListExtra(ProfileActivity.EXTRA_URLS)?.takeIf{it.isNotEmpty()}?:return false
+        leaveTopic()
         liked=false
         channel=name
         selector.text=feedLabel()
@@ -1074,7 +1227,10 @@ class DirectActivity : Activity() {
             else { search.complete(name); followState()
                 kit.actionBanner("Abonnement ajouté","@$name","Annuler",Glyph.BACK,{ channels.unfollow(name); followState() },bottom=88,end=84) }
         }
-        kit.options("TikClip · ${updates.version}",listOfNotNull(follow)+listOf(
+        val url=clips.getOrNull(index)
+        val similar=url?.let { Triple(Glyph.SPARK,"Vidéos similaires"){ playTopic("~$it") } }
+        val tags=Mixer.tags(url?.let{Links.id(it)}?.let{Covers.get(it)?.text}).take(2).map { tag -> Triple(Glyph.SEARCH,"Vidéos #$tag"){ playTopic("#$tag") } }
+        kit.options("TikClip · ${updates.version}",listOfNotNull(follow,similar)+tags+listOf(
             Triple(if(muted)Glyph.SOUND else Glyph.MUTED,if(muted)"Activer le son" else "Couper le son"){muted=!muted;player?.volume=if(muted)0f else 1f},
             Triple(Glyph.GRID,"Toutes les vidéos en miniatures"){showGrid()},
             Triple(Glyph.LINK,"Ouvrir un lien TikTok"){prompt()},

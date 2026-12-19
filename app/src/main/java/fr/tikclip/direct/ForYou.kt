@@ -19,14 +19,17 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 /**
- * Recommandations « Pour toi » du compte TikTok connecté.
+ * Listes de vidéos lues par une page TikTok cachée : « Pour toi » ([FOR_YOU]), vidéos d’un hashtag ([tag])
+ * ou vidéos similaires à une vidéo ([related]), avec la session du compte TikTok connecté.
  *
  * L’API de TikTok exige des signatures calculées par son propre code web : TikClip ouvre donc tiktok.com/foryou
  * dans une page invisible, avec la session de l’utilisateur, et récupère au passage les listes de vidéos que cette page
  * reçoit. Les vidéos ne sont pas lues dans la page cachée (son coupé, lecture bloquée) : seuls leurs liens sont gardés.
  */
 @SuppressLint("SetJavaScriptEnabled")
-internal class ForYou(private val activity:Activity, private val host:ViewGroup) {
+internal class ForYou(private val activity:Activity, private val host:ViewGroup,
+                      private val page:String = FOR_YOU, private val apis:List<String> = listOf("/api/recommend/item_list"),
+                      private val exclude:String? = null) {
     private val links = LinkedBlockingQueue<String>()
     private val main = Handler(Looper.getMainLooper())
     private var web:WebView? = null
@@ -57,7 +60,7 @@ internal class ForYou(private val activity:Activity, private val host:ViewGroup)
                     val host = r.url.host.orEmpty()
                     if (url.contains("mime_type=video") || host.matches(Regex("""v\d+[-.].*""")) || r.url.path.orEmpty().endsWith(".mp4"))
                         return WebResourceResponse("text/plain", "utf-8", 404, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
-                    if (r.method != "GET" || !url.startsWith("https://www.tiktok.com/api/recommend/item_list")) return null
+                    if (r.method != "GET" || r.url.host != "www.tiktok.com" || apis.none { r.url.path.orEmpty().startsWith(it) }) return null
                     return runCatching { relay(url, r.requestHeaders) }.getOrNull()
                 }
                 override fun onPageFinished(view:WebView, url:String) { mute() }
@@ -65,7 +68,7 @@ internal class ForYou(private val activity:Activity, private val host:ViewGroup)
         }
         // La page doit avoir une taille pour charger son fil ; elle reste transparente derrière la vidéo.
         host.addView(web, 0, ViewGroup.LayoutParams(-1, -1))
-        web!!.loadUrl("https://www.tiktok.com/foryou?lang=fr")
+        web!!.loadUrl(page)
     }
 
     /** Refait la requête signée par la page avec la session, lit la liste de vidéos, puis la rend à la page. */
@@ -91,7 +94,7 @@ internal class ForYou(private val activity:Activity, private val host:ViewGroup)
             val item = items.optJSONObject(i) ?: continue
             val id = item.optString("id")
             val name = item.optJSONObject("author")?.optString("uniqueId").orEmpty()
-            if (item.has("imagePost") || !id.matches(Regex("""\d{15,20}""")) || !name.matches(Regex("""[\w.-]{1,24}"""))) continue
+            if (id == exclude || item.has("imagePost") || !id.matches(Regex("""\d{15,20}""")) || !name.matches(Regex("""[\w.-]{1,24}"""))) continue
             Covers.put(id,item.optJSONObject("video")?.optString("cover")?.ifEmpty { null },item.optString("desc"),
                 item.optJSONObject("stats")?.optLong("playCount"))
             links.offer("https://www.tiktok.com/@$name/video/$id")
@@ -146,6 +149,13 @@ internal class ForYou(private val activity:Activity, private val host:ViewGroup)
     }
 
     companion object {
+        const val FOR_YOU = "https://www.tiktok.com/foryou?lang=fr"
+        /** Vidéos d’un hashtag (sans le #). */
+        fun tag(activity:Activity, host:ViewGroup, name:String) = ForYou(activity, host,
+            "https://www.tiktok.com/tag/${android.net.Uri.encode(name)}?lang=fr", listOf("/api/challenge/item_list"))
+        /** Vidéos que TikTok juge proches de [url] (liste « Vous pourriez aimer » de la page de la vidéo). */
+        fun related(activity:Activity, host:ViewGroup, url:String) = ForYou(activity, host, "$url?lang=fr",
+            listOf("/api/related/item_list", "/api/recommend/item_list"), url.substringAfterLast('/'))
         const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     }
 }

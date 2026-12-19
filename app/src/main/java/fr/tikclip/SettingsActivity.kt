@@ -28,6 +28,8 @@ class SettingsActivity : Activity() {
         ACCOUNT("Compte TikTok", Glyph.LOGOUT, 0xFFF0306B.toInt(), "connexion connecter déconnecter session pour toi recommandations privé adulte"),
         SUBSCRIPTIONS("Abonnements", Glyph.CHANNELS, 0xFF7C5CFF.toInt(), "comptes chaînes suivre suivis photo avatar créateur retirer"),
         LIKES("J’aime", Glyph.HEART_FILLED, 0xFFE0245E.toInt(), "cœur coeur aimer aimées favoris revoir"),
+        BLOCKED("Profils masqués", Glyph.DISLIKE, 0xFF64748B.toInt(), "liste noire bloquer bloqués masquer pouce pas intéressé retirer"),
+        TASTES("Recommandations", Glyph.SPARK, 0xFFEC4899.toInt(), "hashtags similaires goûts mélange pour toi découvrir suggestions"),
         APPEARANCE("Apparence", Glyph.SPARK, 0xFF8B5CF6.toInt(), "thème clair sombre nuit téléphone animations effets couleurs"),
         PLAYBACK("Lecture vidéo", Glyph.PLAY, 0xFF3B82F6.toInt(), "son muet préchargement suivante déjà vues historique image par image"),
         CAPTURES("Captures", Glyph.CAMERA, 0xFF14B8A6.toInt(), "png image photo miniature popin partager"),
@@ -87,6 +89,8 @@ class SettingsActivity : Activity() {
             Page.ACCOUNT -> account()
             Page.SUBSCRIPTIONS -> subscriptions()
             Page.LIKES -> likes()
+            Page.BLOCKED -> blockedPage()
+            Page.TASTES -> tastes()
             Page.APPEARANCE -> appearance()
             Page.PLAYBACK -> playback()
             Page.CAPTURES -> captures()
@@ -103,6 +107,8 @@ class SettingsActivity : Activity() {
         Page.ACCOUNT -> if (fr.tikclip.direct.TikTokAccount.connected(this)) "Connecté · Pour toi activé" else "Non connecté · contenus publics"
         Page.SUBSCRIPTIONS -> "${plural(Channels(this).count(), "compte")} sur ${Channels.LIMIT}"
         Page.LIKES -> plural(fr.tikclip.direct.Likes(this).count(), "vidéo") + " aimée" + if (fr.tikclip.direct.Likes(this).count() > 1) "s" else ""
+        Page.BLOCKED -> fr.tikclip.direct.Blocked(this).count().let { if (it == 0) "Aucun profil masqué" else plural(it, "profil") + " masqué" + if (it > 1) "s" else "" }
+        Page.TASTES -> if (settings.mixTastes) "Similaires et hashtags mélangés à Pour toi" else "Mélange désactivé"
         Page.APPEARANCE -> "Thème " + when (settings.theme) { Settings.LIGHT -> "clair"; Settings.DARK -> "sombre"; else -> "du téléphone" } +
             if (settings.animations) " · animations" else ""
         Page.PLAYBACK -> listOf(if (settings.startMuted) "Sans le son" else "Avec le son",
@@ -117,8 +123,8 @@ class SettingsActivity : Activity() {
 
     private fun menu() {
         val groups = listOf(
-            "Ton compte" to listOf(Page.ACCOUNT, Page.SUBSCRIPTIONS, Page.LIKES),
-            "Ton expérience" to listOf(Page.APPEARANCE, Page.PLAYBACK, Page.CAPTURES),
+            "Ton compte" to listOf(Page.ACCOUNT, Page.SUBSCRIPTIONS, Page.LIKES, Page.BLOCKED),
+            "Ton expérience" to listOf(Page.TASTES, Page.APPEARANCE, Page.PLAYBACK, Page.CAPTURES),
             "Données et performances" to listOf(Page.STATS, Page.STORAGE),
             "Application" to listOf(Page.UPDATES)
         )
@@ -271,6 +277,55 @@ class SettingsActivity : Activity() {
             if (liked > 0) box.addView(link(Glyph.TRASH, "Effacer tous les j’aime", danger = true) {
                 kit.sheet(Glyph.TRASH, "Effacer les $liked j’aime ?", "Les vidéos aimées et leurs vignettes seront supprimées de ce téléphone.", "Tout effacer") {
                     fr.tikclip.direct.Likes(this).clear(); render(); true
+                }
+            })
+        }
+    }
+
+    /** Liste noire : profils masqués avec le pouce vers le bas, chacun retirable. */
+    private fun blockedPage() {
+        val store = fr.tikclip.direct.Blocked(this)
+        val all = store.all()
+        card(Glyph.DISLIKE, "Profils masqués", if (all.isEmpty()) "Aucun profil masqué." else "${plural(all.size, "profil")} dont les vidéos ne sont plus proposées.") { box ->
+            box.addView(kit.label("Touche le pouce vers le bas sur la vidéo d’un compte que tu ne suis pas pour ne plus voir ses vidéos dans Pour toi, les hashtags et les vidéos similaires.",
+                13, kit.muted).apply { setPadding(0, 0, 0, kit.dp(6)) })
+            val day = java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.FRENCH)
+            all.forEach { entry ->
+                val row = kit.row().apply { setPadding(0, kit.dp(8), 0, kit.dp(8)) }
+                val texts = kit.column()
+                texts.addView(kit.label("@${entry.name}", 16, kit.ink, true))
+                texts.addView(kit.label("Masqué le ${day.format(java.util.Date(entry.added))}", 13, kit.muted))
+                row.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+                row.addView(chip("Retirer", false) {
+                    store.unblock(entry.name)
+                    toast("@${entry.name} pourra de nouveau être proposé")
+                    render()
+                })
+                box.addView(row)
+            }
+            if (all.size > 1) box.addView(link(Glyph.TRASH, "Vider la liste", danger = true) {
+                kit.sheet(Glyph.TRASH, "Vider la liste noire ?", "Les ${all.size} profils pourront de nouveau être proposés.", "Vider") {
+                    all.forEach { store.unblock(it.name) }; render(); true
+                }
+            })
+        }
+    }
+
+    /** Mélange de « Pour toi » : vidéos similaires à tes j’aime et vidéos vues jusqu’au bout, et tes hashtags préférés. */
+    private fun tastes() {
+        val mixer = fr.tikclip.direct.Mixer(this)
+        val seeds = mixer.seeds().size
+        val top = mixer.tagCounts().entries.sortedByDescending { it.value }.take(8).map { it.key }
+        card(Glyph.SPARK, "Recommandations", "Avec ton compte TikTok connecté.") { box ->
+            box.addView(switch("Mélanger mes goûts à Pour toi", "Une fois sur deux, des vidéos similaires à celles que tu aimes ou regardes jusqu’au bout, ou de tes hashtags préférés.",
+                settings.mixTastes) { settings.mixTastes = it })
+            box.addView(kit.label("Touche un #hashtag sous une vidéo pour voir ses vidéos. Menu ⋯ › Vidéos similaires pour des vidéos proches de celle en cours.",
+                13, kit.muted).apply { setPadding(0, kit.dp(8), 0, kit.dp(4)) })
+            box.addView(kit.label(if (seeds == 0) "Aucun goût noté pour l’instant." else "${plural(seeds, "vidéo")} de référence" +
+                if (top.isEmpty()) "" else " · hashtags : " + top.joinToString(" ") { "#$it" }, 14, kit.ink).apply { setPadding(0, kit.dp(6), 0, kit.dp(4)) })
+            if (seeds > 0 || top.isNotEmpty()) box.addView(link(Glyph.TRASH, "Effacer mes goûts", danger = true) {
+                kit.sheet(Glyph.TRASH, "Effacer tes goûts ?", "Les vidéos de référence et les hashtags notés seront oubliés. Tes j’aime sont gardés.", "Effacer") {
+                    mixer.clear(); render(); true
                 }
             })
         }

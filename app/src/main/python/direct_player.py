@@ -24,6 +24,7 @@ class Clip:
         self.client = YoutubeDL(options)
         self.response = None
         self.media = None
+        self.description = ""
 
     def resolve(self, link):
         if not re.fullmatch(r"https://www\.tiktok\.com/@[\w.-]+/video/[0-9]{15,20}", link):
@@ -37,9 +38,14 @@ class Clip:
                     info.get("has_drm") or info.get("id") != link.split("/")[-1]):
                 return "unavailable"
             self.media = url
+            # Légende de la vidéo (avec ses #hashtags), affichée sur la vidéo.
+            self.description = str(info.get("description") or info.get("title") or "")[:2200]
             return "ok"
         except Exception as exc:
             return failure(exc)
+
+    def text(self):
+        return self.description
 
     def open(self, offset):
         self.close()

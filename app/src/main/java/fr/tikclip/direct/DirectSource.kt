@@ -31,6 +31,9 @@ internal class ClipSession(context: Context) {
 
     fun resolve(link: String) = clip.callAttr("resolve",link).toString()
 
+    /** Légende de la vidéo lue par yt-dlp (vide si inconnue). */
+    fun text(): String = runCatching { clip.callAttr("text").toString() }.getOrDefault("")
+
     @Synchronized fun open(offset: Long): Long {
         if (released) throw IOException("closed")
         val response = clip.callAttr("open",offset).toString()
