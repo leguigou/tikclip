@@ -42,6 +42,11 @@ internal class Settings(context: Context) {
         get() = prefs.getBoolean("capture_preview", true)
         set(value) = prefs.edit().putBoolean("capture_preview", value).apply()
 
+    /** Glisser dans « Pour toi » des vidéos proches de tes j’aime, des vidéos vues jusqu’au bout et de tes hashtags préférés. */
+    var mixTastes: Boolean
+        get() = prefs.getBoolean("mix_tastes", true)
+        set(value) = prefs.edit().putBoolean("mix_tastes", value).apply()
+
     /** Limite du cache des miniatures, en Mo. */
     var coverBudgetMb: Int
         get() = prefs.getInt("cover_budget_mb", Storage.DEFAULT_MB)
