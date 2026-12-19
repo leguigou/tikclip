@@ -372,7 +372,6 @@ class DirectActivity : Activity() {
         heart=buttons.railAction(Glyph.HEART,"J’aime","J’aime"){toggleLike()}
         heart.first.setOnLongClickListener { openLikes(); true }
         pngButton=buttons.railAction(Glyph.CAMERA,"PNG","Enregistrer l’image en PNG"){capture(pngButton)}.first
-        buttons.railAction(Glyph.LIST,"Stats","Statistiques"){stats()}
         chrome.addView(buttons,FrameLayout.LayoutParams(dp(72),-2,Gravity.END or Gravity.BOTTOM).apply{bottomMargin=dp(60)})
         val info=kit.column().apply { setPadding(dp(16),0,0,dp(20)) }
         number=overlayText(16,true).apply { maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END }
@@ -1094,19 +1093,6 @@ class DirectActivity : Activity() {
                 if(log.length()==0L)log.writeText("epoch_ms,video,event,elapsed_ms,resolve_ms,first_ms,network_bytes,memory_bytes,position_ms,frames,width,height\n")
                 log.appendText(row+"\n")
             }.onFailure{android.util.Log.w("DirectTest","CSV indisponible")}
-        }
-    }
-    private fun stats(){
-        record("inspect")
-        kit.sheet(Glyph.LIST,"Flux direct · ExoPlayer",
-            "Résolution du lien · $resolveMs ms\nPremière image · $firstMs ms\nOctets réseau · ${session?.received?.get()?:0}\nOctets relus en mémoire · ${session?.fromMemory?.get()?:0}\nImages rendues · ${player?.videoDecoderCounters?.renderedOutputBufferCount?:0}\n\n−1 indique une mesure absente.",
-            "Exporter CSV","Fermer"){
-            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{
-                type="text/csv"
-                addCategory(Intent.CATEGORY_OPENABLE)
-                putExtra(Intent.EXTRA_TITLE,"TikClip-Direct-${System.currentTimeMillis()}.csv")
-            },12)
-            true
         }
     }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
