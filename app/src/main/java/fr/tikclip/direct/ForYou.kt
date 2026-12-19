@@ -92,6 +92,8 @@ internal class ForYou(private val activity:Activity, private val host:ViewGroup)
             val id = item.optString("id")
             val name = item.optJSONObject("author")?.optString("uniqueId").orEmpty()
             if (item.has("imagePost") || !id.matches(Regex("""\d{15,20}""")) || !name.matches(Regex("""[\w.-]{1,24}"""))) continue
+            Covers.put(id,item.optJSONObject("video")?.optString("cover")?.ifEmpty { null },item.optString("desc"),
+                item.optJSONObject("stats")?.optLong("playCount"))
             links.offer("https://www.tiktok.com/@$name/video/$id")
             received++
         }

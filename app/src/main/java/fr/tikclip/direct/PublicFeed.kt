@@ -90,9 +90,24 @@ internal object PublicFeed {
     fun sources(accounts:List<String>) =
         if (accounts.isEmpty()) listOf("") + defaults.shuffled() else accounts.shuffled()
 
-    fun profile(html:String, name:String) = anchor.findAll(html)
-        .filter { it.groupValues[1].equals(name,true) }
-        .map { "$base/@$name/video/" + it.groupValues[2] }.distinct().take(24).toList()
+    /** Note les miniatures de la page d’un compte (données __FRONTITY_CONNECT_STATE__). */
+    private fun embedCovers(html:String, name:String) = runCatching {
+        val start = html.indexOf("id=\"__FRONTITY_CONNECT_STATE__\"").takeIf { it >= 0 } ?: return@runCatching
+        val open = html.indexOf('>',start)+1
+        val list = JSONObject(html.substring(open,html.indexOf("</script>",open))).getJSONObject("source").getJSONObject("data")
+            .getJSONObject("/embed/@$name").getJSONArray("videoList")
+        for (i in 0 until list.length()) {
+            val v = list.getJSONObject(i)
+            Covers.put(v.optString("id"),v.optString("coverUrl").ifEmpty { null },v.optString("desc"),v.optString("playCount").toLongOrNull())
+        }
+    }
+
+    fun profile(html:String, name:String):List<String> {
+        embedCovers(html,name)
+        return anchor.findAll(html)
+            .filter { it.groupValues[1].equals(name,true) }
+            .map { "$base/@$name/video/" + it.groupValues[2] }.distinct().take(24).toList()
+    }
 
     private fun discovery(html:String):List<String> {
         val start = state.find(html)?.range?.last?.plus(1) ?: return emptyList()
@@ -105,6 +120,8 @@ internal object PublicFeed {
                 val id = item.optString("id")
                 if (item.has("imagePost") || !name.matches(Regex("""[\w.-]{1,24}""")) ||
                     !id.matches(Regex("""\d{15,20}"""))) continue
+                Covers.put(id,item.optJSONObject("video")?.optString("cover")?.ifEmpty { null },item.optString("desc"),
+                    item.optJSONObject("stats")?.optLong("playCount"))
                 add("$base/@$name/video/$id")
             }
         }
