@@ -359,6 +359,7 @@ class ProfileActivity : Activity() {
         image.tag = clip.id
         images.execute {
             var bitmap = if (file.isFile) runCatching { BitmapFactory.decodeFile(file.path) }.getOrNull() else null
+            if (bitmap != null) fr.tikclip.Storage.touch(file)
             if (bitmap == null && clip.cover != null) bitmap = runCatching {
                 val conn = URL(clip.cover).openConnection() as HttpURLConnection
                 try {
@@ -404,5 +405,8 @@ class ProfileActivity : Activity() {
         private val covers = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
             override fun sizeOf(key: String, value: Bitmap) = value.byteCount
         }
+        /** Couvertures des profils en mémoire vive (octets). */
+        fun memoryBytes() = covers.size().toLong()
+        fun evict() = covers.evictAll()
     }
 }
