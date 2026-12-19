@@ -58,7 +58,7 @@ internal class Mixer(context:Context) {
             "tiktok", "xyzbca", "parati", "explore", "explorepage", "capcut", "fyppppppppppppppppppppppp", "pov")
 
         /** Hashtags d’une légende, en minuscules, sans le #. */
-        fun tags(text:String?):List<String> = Regex("""#([\p{L}\p{N}_]{2,40})""").findAll(text.orEmpty())
+        fun tags(text:String?):List<String> = Regex("""#(?=[\p{N}_]*\p{L})([\p{L}\p{N}_]{2,40})""").findAll(text.orEmpty())
             .map { it.groupValues[1].lowercase(Locale.ROOT) }
             .filter { it !in GENERIC && !it.startsWith("fyp") }
             .distinct().toList()

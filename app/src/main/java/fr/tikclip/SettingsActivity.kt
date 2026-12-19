@@ -31,7 +31,7 @@ class SettingsActivity : Activity() {
         BLOCKED("Profils masqués", Glyph.DISLIKE, 0xFF64748B.toInt(), "liste noire bloquer bloqués masquer pouce pas intéressé retirer"),
         TASTES("Recommandations", Glyph.SPARK, 0xFFEC4899.toInt(), "hashtags similaires goûts mélange pour toi découvrir suggestions"),
         APPEARANCE("Apparence", Glyph.SPARK, 0xFF8B5CF6.toInt(), "thème clair sombre nuit téléphone animations effets couleurs"),
-        PLAYBACK("Lecture vidéo", Glyph.PLAY, 0xFF3B82F6.toInt(), "son muet préchargement suivante déjà vues historique image par image"),
+        PLAYBACK("Lecture vidéo", Glyph.PLAY, 0xFF3B82F6.toInt(), "son muet préchargement suivante déjà vues historique image par image infos techniques résolution erreur diagnostic"),
         CAPTURES("Captures", Glyph.CAMERA, 0xFF14B8A6.toInt(), "png image photo miniature popin partager"),
         STATS("Statistiques et mesures", Glyph.LIST, 0xFFF59E0B.toInt(), "stats temps chargement première image réseau données csv exporter mesures"),
         STORAGE("Stockage", Glyph.HISTORY, 0xFF10B981.toInt(), "cache profils vignettes miniatures base données vider espace limite alloué mémoire taille mo go navigateur"),
@@ -248,6 +248,8 @@ class SettingsActivity : Activity() {
                     fr.tikclip.direct.History(this).clear(); render(); true
                 }
             })
+            box.addView(switch("Infos techniques sur la vidéo", "Résolution, temps de chargement du lien et de la première image, code d’erreur.",
+                settings.techInfo) { settings.techInfo = it })
             box.addView(switch("Préparer la vidéo suivante", "Démarrage plus rapide, un peu plus de données mobiles.", settings.preload) { settings.preload = it })
             box.addView(kit.label("En pause : ‹ et › avancent d’une image, maintenus ils défilent. Glisser le doigt horizontalement sur la vidéo fait défiler plusieurs images.",
                 13, kit.muted).apply { setPadding(0, kit.dp(10), 0, 0) })

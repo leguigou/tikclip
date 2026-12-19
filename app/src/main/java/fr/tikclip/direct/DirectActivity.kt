@@ -47,6 +47,11 @@ class DirectActivity : Activity() {
     private var mixCount=0
     private var completedId=""
     private lateinit var caption:TextView
+    /** Roue de chargement au centre : recherche du fil, résolution du lien, attente de la première image. */
+    private lateinit var spinner:android.widget.ProgressBar
+    private var failed=false
+    /** Ligne technique (résolution, temps de chargement) seulement si le réglage est activé. */
+    private fun tech(text:String){ status.text=if(settings.techInfo) text else "" }
     /** Liste noire : profils masqués avec le pouce vers le bas. */
     private val blocked by lazy { Blocked(this) }
     private lateinit var dislike:Triple<FrameLayout,ImageView,TextView>
@@ -102,6 +107,8 @@ class DirectActivity : Activity() {
         override fun run(){
             val p=player
             timeline.update(if(p!=null && ready) p.currentPosition/1000.0 else 0.0, if(p!=null && ready && p.duration>0) p.duration/1000.0 else 0.0)
+            val wait=!ready && !failed && (loading || clips.isNotEmpty())
+            if((spinner.visibility==View.VISIBLE)!=wait) spinner.visibility=if(wait) View.VISIBLE else View.GONE
             // Vidéo regardée jusqu’au bout (ou presque) : elle nourrit le mélange de « Pour toi ».
             if(p!=null && ready && p.duration>3000 && p.currentPosition>=p.duration*85/100 && currentId.isNotEmpty() && completedId!=currentId){
                 completedId=currentId
@@ -363,6 +370,15 @@ class DirectActivity : Activity() {
             setOnClickListener { toggle() }
         }
         root.addView(pauseBadge,FrameLayout.LayoutParams(dp(76),dp(76),Gravity.CENTER))
+        spinner=android.widget.ProgressBar(this).apply {
+            isIndeterminate=true
+            indeterminateTintList=android.content.res.ColorStateList.valueOf(white)
+            background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(0x55000000)}
+            setPadding(dp(12),dp(12),dp(12),dp(12))
+            contentDescription="Chargement"
+            visibility=View.GONE
+        }
+        root.addView(spinner,FrameLayout.LayoutParams(dp(64),dp(64),Gravity.CENTER))
         val chrome=FrameLayout(this).apply {
             setOnApplyWindowInsetsListener { v,i ->
                 val bars=i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
@@ -692,11 +708,11 @@ class DirectActivity : Activity() {
 
     /** Légende avec ses #hashtags cliquables (fil du hashtag). */
     private fun showCaption(text:String?){
-        val value=text?.trim().orEmpty()
+        val value=text?.trim().orEmpty().replace(Regex("""^TikTok video #\d+$"""),"")
         caption.visibility=if(value.isEmpty()) View.GONE else View.VISIBLE
         caption.maxLines=2
         val spans=android.text.SpannableString(value)
-        Regex("""#([\p{L}\p{N}_]{2,40})""").findAll(value).forEach { m ->
+        Regex("""#(?=[\p{N}_]*\p{L})([\p{L}\p{N}_]{2,40})""").findAll(value).forEach { m ->
             val tag=m.groupValues[1]
             spans.setSpan(object:android.text.style.ClickableSpan(){
                 override fun onClick(widget:View){ tagTapped=true; playTopic("#"+tag.lowercase(java.util.Locale.ROOT)) }
@@ -999,11 +1015,12 @@ class DirectActivity : Activity() {
         stopClip()
         index=i
         advance=false
+        failed=false
         label()
         if(clips.isEmpty()){
             buttons.visibility=View.INVISIBLE
             texture.alpha=0f
-            status.text="Chargement des vidéos publiques…"
+            status.text=when { topic!=null -> "Recherche des vidéos sur TikTok…"; connected() && !personal && channel==null -> "Chargement de tes recommandations…"; else -> "Chargement des vidéos…" }
             channelEnd=false
             if(liked){ status.text="Aucune vidéo aimée · Touche le cœur d’une vidéo"; return }
             if(sources.isEmpty())sources=channel?.let(::listOf) ?: feedSources(personal)
@@ -1017,7 +1034,7 @@ class DirectActivity : Activity() {
         currentId=Links.id(url).orEmpty()
         firstMs=-1;resolveMs=-1;width=0;height=0
         texture.alpha=0f
-        status.text="Résolution du lien TikTok…"
+        tech("Résolution du lien TikTok…")
         buttons.visibility=View.INVISIBLE
         record("open")
         resolver.execute {
@@ -1055,7 +1072,7 @@ class DirectActivity : Activity() {
                 else {
                     record("resolved")
                     if(caption.visibility!=View.VISIBLE) Covers.get(currentId)?.text?.let(::showCaption)
-                    status.text="Lecture native · lien résolu en $resolveMs ms"
+                    tech("Lecture native · lien résolu en $resolveMs ms")
                     startPlayer(opened)
                 }
             }
@@ -1070,7 +1087,7 @@ class DirectActivity : Activity() {
         // Long or partially loaded videos must not repeatedly fetch the same media.
         p.repeatMode=Player.REPEAT_MODE_OFF
         p.setSeekParameters(SeekParameters.EXACT)
-        framer=FrameStepper(p){ ms -> if(player===p) status.text="Image · ${"%,d".format(java.util.Locale.FRENCH,ms)} ms" }
+        framer=FrameStepper(p){ ms -> if(player===p) tech("Image · ${"%,d".format(java.util.Locale.FRENCH,ms)} ms") }
         p.addListener(object:Player.Listener {
             override fun onVideoSizeChanged(size:VideoSize) {
                 if(player!==p)return
@@ -1083,7 +1100,7 @@ class DirectActivity : Activity() {
                 history.mark(currentId)
                 texture.alpha=1f
                 buttons.visibility=View.VISIBLE
-                status.text="${width} × $height   ·   Première image $firstMs ms"
+                tech("${width} × $height   ·   Première image $firstMs ms")
                 record("frame")
                 preload()
                 texture.postDelayed({if(player===p)record("sample")},2500)
@@ -1129,8 +1146,16 @@ class DirectActivity : Activity() {
 
     private fun fail(reason:String){
         ready=false
+        failed=true
         buttons.visibility=View.INVISIBLE
-        status.text="Échec · $reason\nToucher pour réessayer ou balayer"
+        val why=when(reason){
+            "http_403","http_410" -> "TikTok a refusé la vidéo"
+            "http_404","unavailable" -> "Vidéo indisponible"
+            "invalid_link" -> "Lien invalide"
+            "runtime_error","stream_error","incomplete" -> "Lecture interrompue"
+            else -> if(reason.startsWith("http_")) "Erreur TikTok" else "Lecture impossible"
+        }
+        status.text="$why"+(if(settings.techInfo) " · $reason" else "")+"\nToucher pour réessayer ou balayer"
         record("error_$reason")
     }
 

@@ -47,6 +47,11 @@ internal class Settings(context: Context) {
         get() = prefs.getBoolean("mix_tastes", true)
         set(value) = prefs.edit().putBoolean("mix_tastes", value).apply()
 
+    /** Ligne technique sur la vidéo : résolution, temps de résolution du lien et de première image, code d’erreur. */
+    var techInfo: Boolean
+        get() = prefs.getBoolean("tech_info", false)
+        set(value) = prefs.edit().putBoolean("tech_info", value).apply()
+
     /** Limite du cache des miniatures, en Mo. */
     var coverBudgetMb: Int
         get() = prefs.getInt("cover_budget_mb", Storage.DEFAULT_MB)
