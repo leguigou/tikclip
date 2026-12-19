@@ -62,7 +62,7 @@ class DirectActivity : Activity() {
     private var liked = false
     private lateinit var heart:Triple<FrameLayout,ImageView,TextView>
     private val accounts get() = channels.names()
-    private val search by lazy { ChannelSearch(this,kit,channels,{ clips.map(::author).distinct() },{ followState() },::showChannel) }
+    private val search by lazy { ChannelSearch(this,kit,channels,{ clips.map(::author).distinct() },{ followState() },::showChannel){ q -> playTopic(if(q.startsWith("#")) q.lowercase(java.util.Locale.ROOT) else "?$q") } }
     private var personal = false
     // Compte ouvert depuis la recherche (« Voir les vidéos ») : le fil ne lit que ses vidéos.
     private var channel:String? = null
@@ -136,7 +136,7 @@ class DirectActivity : Activity() {
 
     private val white = Color.WHITE
     private fun author(url:String) = url.substringAfter("/@","").substringBefore("/")
-    private fun feedLabel() = if(liked) "Mes j’aime" else channel?.let { "@$it" } ?: topic?.let { if(it.startsWith("#")) it else "Vidéos similaires" } ?: if(personal) "Mes comptes" else if(connected()) "Pour toi" else "Découvrir"
+    private fun feedLabel() = if(liked) "Mes j’aime" else channel?.let { "@$it" } ?: topic?.let { if(it.startsWith("#")) it else if(it.startsWith("?")) "« ${it.drop(1)} »" else "Vidéos similaires" } ?: if(personal) "Mes comptes" else if(connected()) "Pour toi" else "Découvrir"
 
     /** Texte posé sur la vidéo : blanc avec une ombre douce pour rester lisible sur une image claire. */
     private fun overlayText(size:Int,bold:Boolean=false) = kit.label("",size,white,bold).apply {
@@ -377,7 +377,7 @@ class DirectActivity : Activity() {
         header.addView(View(this),LinearLayout.LayoutParams(0,1,1f))
         fun headerButton(view:View)=header.addView(view,LinearLayout.LayoutParams(dp(44),dp(44)).apply{marginStart=dp(4)})
         headerButton(overlayButton(Glyph.GRID,"Toutes les vidéos en miniatures"){showGrid()})
-        headerButton(overlayButton(Glyph.SEARCH,"Chercher une chaîne"){search.show()})
+        headerButton(overlayButton(Glyph.SEARCH,"Chercher une chaîne ou des vidéos"){search.show()})
         headerButton(overlayButton(Glyph.CHANNELS,"Mes abonnements"){openSubscriptions()})
         menu=overlayButton(Glyph.MORE,"Menu"){options()}
         updateDot=View(this).apply {
@@ -526,6 +526,7 @@ class DirectActivity : Activity() {
             Triple(Glyph.CHANNELS,"Mes comptes · ${accounts.size}"){if(accounts.isEmpty())editAccounts() else reset(true)},
             Triple(Glyph.HEART_FILLED,"Mes j’aime · ${likes.count()}"){showLikes(null)},
             Triple(Glyph.SEARCH,"Chercher une chaîne"){search.show()},
+            Triple(Glyph.PLAY,"Chercher des vidéos"){search.show(startOnVideos=true)},
             Triple(Glyph.EDIT,"Modifier mes comptes"){editAccounts()},
             Triple(Glyph.REFRESH,"Actualiser le fil"){refresh()}
         ))
@@ -731,7 +732,11 @@ class DirectActivity : Activity() {
         loading=true
         val id=feedId
         val host=window.decorView.findViewById<ViewGroup>(android.R.id.content)
-        val feed=topicFeed ?: (if(value.startsWith("#")) ForYou.tag(this,host,value.drop(1)) else ForYou.related(this,host,value.drop(1))).also{topicFeed=it}
+        val feed=topicFeed ?: when(value.first()){
+            '#' -> ForYou.tag(this,host,value.drop(1))
+            '?' -> ForYou.search(this,host,value.drop(1))
+            else -> ForYou.related(this,host,value.drop(1))
+        }.also{topicFeed=it}
         discovery.execute {
             val links=runCatching{feed.take(15,20000)}.getOrDefault(emptyList())
             runOnUiThread {
@@ -745,7 +750,7 @@ class DirectActivity : Activity() {
                     if(links.isNotEmpty() && ++failures<4){ more(); return@runOnUiThread }
                     advance=false
                     failures=0
-                    val what=if(value.startsWith("#")) value else "les vidéos similaires"
+                    val what=when(value.first()){ '#' -> value; '?' -> "« ${value.drop(1)} »"; else -> "les vidéos similaires" }
                     val text=if(links.isEmpty()) "Aucune vidéo reçue pour $what"+(if(connected()) "" else " · connecte ton compte TikTok dans les paramètres")
                         else "Tu as déjà vu toutes les vidéos reçues pour $what"
                     if(clips.isEmpty()) status.text="$text · Toucher pour réessayer" else toast(text)

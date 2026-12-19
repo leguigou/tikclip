@@ -19,7 +19,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 /**
- * Listes de vidéos lues par une page TikTok cachée : « Pour toi » ([FOR_YOU]), vidéos d’un hashtag ([tag])
+ * Listes de vidéos lues par une page TikTok cachée : « Pour toi » ([FOR_YOU]), vidéos d’un hashtag ([tag]), recherche ([search])
  * ou vidéos similaires à une vidéo ([related]), avec la session du compte TikTok connecté.
  *
  * L’API de TikTok exige des signatures calculées par son propre code web : TikClip ouvre donc tiktok.com/foryou
@@ -89,9 +89,13 @@ internal class ForYou(private val activity:Activity, private val host:ViewGroup,
     }
 
     private fun parse(text:String) {
-        val items = runCatching { JSONObject(text).optJSONArray("itemList") }.getOrNull() ?: return
-        for (i in 0 until items.length()) {
-            val item = items.optJSONObject(i) ?: continue
+        val json = runCatching { JSONObject(text) }.getOrNull() ?: return
+        // « Pour toi », hashtags et similaires : itemList ; recherche : item_list, ou data[].item (onglet Meilleurs).
+        val list = json.optJSONArray("itemList") ?: json.optJSONArray("item_list")
+        val items = list?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }
+            ?: json.optJSONArray("data")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optJSONObject("item") } }
+            ?: return
+        for (item in items) {
             val id = item.optString("id")
             val name = item.optJSONObject("author")?.optString("uniqueId").orEmpty()
             if (id == exclude || item.has("imagePost") || !id.matches(Regex("""\d{15,20}""")) || !name.matches(Regex("""[\w.-]{1,24}"""))) continue
@@ -153,6 +157,10 @@ internal class ForYou(private val activity:Activity, private val host:ViewGroup,
         /** Vidéos d’un hashtag (sans le #). */
         fun tag(activity:Activity, host:ViewGroup, name:String) = ForYou(activity, host,
             "https://www.tiktok.com/tag/${android.net.Uri.encode(name)}?lang=fr", listOf("/api/challenge/item_list"))
+        /** Résultats de la recherche de vidéos TikTok pour des mots-clés. */
+        fun search(activity:Activity, host:ViewGroup, query:String) = ForYou(activity, host,
+            "https://www.tiktok.com/search/video?q=${android.net.Uri.encode(query)}&lang=fr",
+            listOf("/api/search/item/full", "/api/search/video/full", "/api/search/general/full"))
         /** Vidéos que TikTok juge proches de [url] (liste « Vous pourriez aimer » de la page de la vidéo). */
         fun related(activity:Activity, host:ViewGroup, url:String) = ForYou(activity, host, "$url?lang=fr",
             listOf("/api/related/item_list", "/api/recommend/item_list"), url.substringAfterLast('/'))

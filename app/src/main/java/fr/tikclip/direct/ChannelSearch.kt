@@ -30,7 +30,8 @@ import java.util.concurrent.Executors
 /**
  * Recherche de comptes TikTok, au style des feuilles de DigTube : champ de recherche, comptes suivis, idées et
  * comptes vus dans le fil filtrés pendant la frappe, et recherche du pseudo exact sur TikTok (profil public).
- * TikTok n’offre pas de recherche par mots-clés sans connexion : on cherche un pseudo ou un lien de profil.
+ * Onglet « Vidéos » (si [videos] est fourni) : recherche de vidéos par mots-clés sur TikTok, recherches récentes et
+ * hashtags préférés ; les résultats se lisent dans le fil (page TikTok cachée, au mieux avec le compte connecté).
  */
 internal class ChannelSearch(
     private val activity: Activity,
@@ -39,7 +40,13 @@ internal class ChannelSearch(
     private val seen: () -> List<String>,
     private val changed: () -> Unit,
     private val watch: (String) -> Unit,
+    private val videos: ((String) -> Unit)? = null,
 ) {
+    private val recent = activity.getSharedPreferences("video-search", android.content.Context.MODE_PRIVATE)
+    private fun recents() = recent.getString("recent", "").orEmpty().lines().filter { it.isNotBlank() }
+    private fun remember(query: String) = recent.edit()
+        .putString("recent", (listOf(query) + recents().filter { !it.equals(query, true) }).take(10).joinToString("\n")).apply()
+    private fun forget(query: String) = recent.edit().putString("recent", recents().filter { it != query }.joinToString("\n")).apply()
     private val dp = kit::dp
     private var dialog: Dialog? = null
     private var token = 0
@@ -53,7 +60,8 @@ internal class ChannelSearch(
             java.util.Locale.FRENCH, android.icu.text.CompactDecimalFormat.CompactStyle.SHORT).format(count)
     }
 
-    fun show(initial: String = "") {
+    fun show(initial: String = "", startOnVideos: Boolean = false) {
+        var onVideos = startOnVideos && videos != null
         dialog?.dismiss()
         val sheet = kit.column().apply {
             background = GradientDrawable().apply {
@@ -68,14 +76,22 @@ internal class ChannelSearch(
             LinearLayout.LayoutParams(dp(40), dp(5)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(12) })
         val head = kit.row()
         head.addView(kit.badge(Glyph.SEARCH, 40), LinearLayout.LayoutParams(dp(40), dp(40)))
+        val title = kit.label("", 18, kit.ink, true).apply { isAccessibilityHeading = true }
+        val subtitle = kit.label("", 13, kit.muted)
         head.addView(kit.column().apply {
             setPadding(dp(12), 0, 0, 0)
-            addView(kit.label("Chercher une chaîne", 18, kit.ink, true).apply { isAccessibilityHeading = true })
-            addView(kit.label("Pseudo ou lien de profil TikTok", 13, kit.muted))
+            addView(title)
+            addView(subtitle)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         head.addView(closeButton { window.dismiss() })
         sheet.addView(head)
-        val field = kit.input("@pseudo ou lien tiktok.com/@…", initial).apply {
+        // Onglets Comptes / Vidéos, comme les filtres de DigTube.
+        val tabs = kit.row().apply {
+            background = kit.rounded(kit.surface, 14)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        if (videos != null) sheet.addView(tabs, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+        val field = kit.input("", initial).apply {
             setCompoundDrawablesRelativeWithIntrinsicBounds(GlyphDrawable(Glyph.SEARCH, kit.muted, dp(20)), null, null, null)
             compoundDrawablePadding = dp(10)
             imeOptions = EditorInfo.IME_ACTION_SEARCH
@@ -86,9 +102,39 @@ internal class ChannelSearch(
         val maxHeight = (activity.resources.displayMetrics.heightPixels * .6f).toInt()
         sheet.addView(ScrollView(activity).apply { addView(list) }, LinearLayout.LayoutParams(-1, maxHeight))
 
+        fun searchVideos(query: String) {
+            val q = query.trim().replace(Regex("\\s+"), " ")
+            if (q.length < 2) { field.error = "Tape au moins 2 caractères"; return }
+            if (!q.startsWith("#")) remember(q)
+            window.dismiss()
+            videos?.invoke(q)
+        }
+
+        fun fillVideos(query: String) {
+            val q = query.trim()
+            if (q.length >= 2) list.addView(actionRow(Glyph.SEARCH, "Chercher « $q »", "Vidéos TikTok pour ces mots-clés") { searchVideos(q) })
+            val past = recents().filter { q.isEmpty() || it.contains(q, true) }
+            if (past.isNotEmpty()) {
+                list.addView(header("Recherches récentes"))
+                past.forEach { item ->
+                    list.addView(actionRow(Glyph.HISTORY, item, null, remove = { forget(item); list.removeAllViews(); fillVideos(field.text.toString()) }) { searchVideos(item) })
+                }
+            }
+            val tags = Mixer(activity).tagCounts().entries.sortedByDescending { it.value }.map { it.key }
+                .filter { q.isEmpty() || it.contains(q.removePrefix("#"), true) }.take(8)
+            if (tags.isNotEmpty()) {
+                list.addView(header("Tes hashtags"))
+                tags.forEach { tag -> list.addView(actionRow(Glyph.SPARK, "#$tag", "Vidéos de ce hashtag") { searchVideos("#$tag") }) }
+            }
+            if (list.childCount == 0) list.addView(kit.label(
+                "Tape des mots-clés, par exemple « recette pâtes » ou « chat drôle ». Les résultats se lisent dans le fil.",
+                14, kit.muted).apply { gravity = Gravity.CENTER; setPadding(dp(8), dp(24), dp(8), dp(24)) }, LinearLayout.LayoutParams(-1, -2))
+        }
+
         fun fill(query: String) {
             token++
             list.removeAllViews()
+            if (onVideos) { fillVideos(query); return }
             val key = query.trim().removePrefix("@").lowercase()
             val exact = PublicFeed.handle(query)
             val followed = channels.all().filter { key.isEmpty() || key in it.name || it.title?.lowercase()?.contains(key) == true }
@@ -117,8 +163,29 @@ internal class ChannelSearch(
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = fill(s?.toString().orEmpty())
             override fun afterTextChanged(s: Editable?) = Unit
         })
+        fun mode() {
+            title.text = if (onVideos) "Chercher des vidéos" else "Chercher une chaîne"
+            subtitle.text = if (onVideos) "Mots-clés ou #hashtag" else "Pseudo ou lien de profil TikTok"
+            field.hint = if (onVideos) "recette pâtes, chat drôle, #astuce…" else "@pseudo ou lien tiktok.com/@…"
+            field.error = null
+            tabs.removeAllViews()
+            listOf(false to "Comptes", true to "Vidéos").forEach { (videosTab, name) ->
+                val selected = videosTab == onVideos
+                tabs.addView(kit.label(name, 14, if (selected) kit.ground else kit.ink, true).apply {
+                    gravity = Gravity.CENTER
+                    minHeight = dp(36)
+                    background = kit.ripple(kit.rounded(if (selected) kit.ink else kit.surface, 11), 11)
+                    isSelected = selected
+                    isFocusable = true
+                    contentDescription = "Onglet $name"
+                    setOnClickListener { if (!selected) { onVideos = videosTab; mode(); fill(field.text.toString()) } }
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+        }
+        mode()
         field.setOnEditorActionListener { _, action, _ ->
             if (action != EditorInfo.IME_ACTION_SEARCH) return@setOnEditorActionListener false
+            if (onVideos) { searchVideos(field.text.toString()); return@setOnEditorActionListener true }
             val name = PublicFeed.handle(field.text.toString())
             if (name == null) field.error = "Pseudo TikTok invalide" else {
                 fill(field.text.toString())
@@ -149,6 +216,25 @@ internal class ChannelSearch(
         addView(kit.icon(Glyph.CLOSE, kit.ink), FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
         setOnClickListener { close() }
         layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+    }
+
+    /** Ligne d’action de l’onglet Vidéos : icône, texte, détail, croix pour retirer (recherches récentes). */
+    private fun actionRow(glyph: Glyph, text: String, detail: String?, remove: (() -> Unit)? = null, action: () -> Unit) = kit.row().apply {
+        minimumHeight = dp(52)
+        setPadding(dp(4), dp(6), dp(4), dp(6))
+        background = kit.ripple(ColorDrawable(Color.TRANSPARENT), 12)
+        isFocusable = true
+        addView(FrameLayout(activity).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(kit.surface) }
+            addView(kit.icon(glyph, kit.accent), FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
+        }, LinearLayout.LayoutParams(dp(38), dp(38)))
+        addView(kit.column().apply {
+            setPadding(dp(12), 0, dp(8), 0)
+            addView(kit.label(text, 16, kit.ink, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            detail?.let { addView(kit.label(it, 13, kit.muted)) }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        remove?.let { addView(closeButton(it).apply { contentDescription = "Retirer « $text »" }) }
+        setOnClickListener { action() }
     }
 
     private fun header(text: String) = kit.label(text, 13, kit.muted, true).apply {
