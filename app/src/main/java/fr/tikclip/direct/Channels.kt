@@ -38,10 +38,9 @@ internal class Channels(context:Context) : SQLiteOpenHelper(context.applicationC
     fun count() = all().size
     fun isFollowed(name:String) = readableDatabase.query("channels",arrayOf("name"),"name=?",arrayOf(name),null,null,null).use { it.moveToFirst() }
 
-    /** Ajoute ou complète un compte. Renvoie false si la limite de [LIMIT] comptes est atteinte. */
+    /** Ajoute ou complète un compte (sans limite de nombre). Renvoie toujours true. */
     fun follow(name:String, profile:Profile? = null):Boolean {
         val known = isFollowed(name)
-        if (!known && count() >= LIMIT) return false
         val values = ContentValues().apply {
             put("name",name)
             profile?.title?.let { put("title",it) }
@@ -73,5 +72,5 @@ internal class Channels(context:Context) : SQLiteOpenHelper(context.applicationC
         } finally { db.endTransaction() }
     }
 
-    companion object { const val LIMIT = 50 }
+
 }

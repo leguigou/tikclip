@@ -30,7 +30,7 @@ internal object PublicFeed {
             // TikTok accepte les points consécutifs (ex. « hey..465 ») mais pas un point final.
             require(!name.endsWith('.'))
             name
-        }.distinct().also { require(it.size <= 50) }
+        }.distinct()
 
     /** Comptes publics proposés dans la recherche (les mêmes que ceux du fil Découvrir). */
     val ideas get() = defaults

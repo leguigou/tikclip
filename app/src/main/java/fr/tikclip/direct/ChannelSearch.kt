@@ -297,10 +297,7 @@ internal class ChannelSearch(
     private fun addAnyway(box: LinearLayout, name: String) {
         if (box.findViewWithTag<View>("anyway") != null || channels.isFollowed(name)) return
         box.addView(kit.button("Ajouter @$name quand même") {
-            if (!channels.follow(name)) {
-                Toast.makeText(activity, "Limite de ${Channels.LIMIT} comptes atteinte", Toast.LENGTH_SHORT).show()
-                return@button
-            }
+            channels.follow(name)
             changed()
             box.findViewWithTag<View>("anyway")?.let { button ->
                 fr.tikclip.ui.FollowEffect.play(button, true, kit.effectColors(), kit.muted)
@@ -354,9 +351,8 @@ internal class ChannelSearch(
                         fr.tikclip.ui.FollowEffect.play(this, false, kit.effectColors(), kit.muted)
                         changed(); refresh?.invoke(); true
                     }
-                } else if (!channels.follow(name, profile ?: profiles[name])) {
-                    Toast.makeText(activity, "Limite de ${Channels.LIMIT} comptes atteinte", Toast.LENGTH_SHORT).show()
                 } else {
+                    channels.follow(name, profile ?: profiles[name])
                     paint(this); changed()
                     fr.tikclip.ui.FollowEffect.play(this, true, kit.effectColors(), kit.muted)
                     if (profile == null) complete(name)

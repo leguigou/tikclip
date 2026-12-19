@@ -301,7 +301,7 @@ class DirectActivity : Activity() {
         badge.addView(glyph,FrameLayout.LayoutParams(dp(14),dp(14),Gravity.CENTER))
         badge.setOnClickListener {
             if(channels.isFollowed(name))return@setOnClickListener
-            if(!channels.follow(name,null)){toast("Limite de ${Channels.LIMIT} comptes atteinte");return@setOnClickListener}
+            channels.follow(name,null)
             badge.isClickable=false
             fr.tikclip.ui.FollowEffect.play(badge,true,kit.effectColors(),kit.muted)
             search.complete(name)
@@ -551,10 +551,10 @@ class DirectActivity : Activity() {
     private fun editAccounts(){
         val input=kit.input("@nom, @autre ou lien de profil",accounts.joinToString("\n"){"@$it"},7)
         kit.sheet(Glyph.EDIT,"Mes comptes",
-            "Jusqu’à 50 profils publics, séparés par des virgules ou des retours à la ligne. Liste enregistrée sur ce téléphone.",
+            "Profils publics, sans limite, séparés par des virgules ou des retours à la ligne. Liste enregistrée sur ce téléphone.",
             "Enregistrer",extra=input){
             val names=try { PublicFeed.accounts(input.text.toString()) }
-                catch(_:IllegalArgumentException){ input.error="Vérifie les pseudos et la limite de 50 comptes";return@sheet false }
+                catch(_:IllegalArgumentException){ input.error="Vérifie les pseudos";return@sheet false }
             channels.replace(names)
             names.filter { name -> channels.all().first { it.name==name }.title==null }.take(10).forEach(search::complete)
             reset(names.isNotEmpty())
@@ -1261,8 +1261,8 @@ class DirectActivity : Activity() {
                 },bottom=88,end=84)
             }
         else Triple(Glyph.PLUS,"Suivre @$name"){
-            if(!channels.follow(name,null)) toast("Limite de ${Channels.LIMIT} comptes atteinte")
-            else { search.complete(name); followState()
+            channels.follow(name,null)
+            run { search.complete(name); followState()
                 kit.actionBanner("Abonnement ajouté","@$name","Annuler",Glyph.BACK,{ channels.unfollow(name); followState() },bottom=88,end=84) }
         }
         val url=clips.getOrNull(index)
