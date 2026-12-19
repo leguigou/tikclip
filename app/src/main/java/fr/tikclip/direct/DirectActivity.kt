@@ -50,6 +50,7 @@ class DirectActivity : Activity() {
     /** Liste noire : profils masqués avec le pouce vers le bas. */
     private val blocked by lazy { Blocked(this) }
     private lateinit var dislike:Triple<FrameLayout,ImageView,TextView>
+    private var rejecting=false
     private fun allowed(url:String)=!blocked.isBlocked(author(url))
     private var tagTapped=false
     private fun connected()=TikTokAccount.connected(this)
@@ -572,14 +573,21 @@ class DirectActivity : Activity() {
         val url=clips.getOrNull(index)?:return
         val name=author(url)
         if(name.isEmpty() || channels.isFollowed(name))return
+        if(rejecting)return
         blocked.block(name)
-        fr.tikclip.ui.LikeEffect.play(dislike.first,true,kit.effectColors(),kit.muted)
         val removed=clips.withIndex().filter{ it.index>index && author(it.value)==name }.map{it.value}
         clips.removeAll(removed.toSet())
         kit.actionBanner("Profil masqué","@$name ne sera plus proposé","Annuler",Glyph.BACK,{
             blocked.unblock(name); followState()
         },bottom=88,end=84)
-        if(index<clips.lastIndex) open(index+1) else { advance=true; label(); more() }
+        // Effet de refus : pouce qui secoue la tête, photo barrée, vidéo qui s’éteint et glisse vers le bas.
+        rejecting=true
+        val at=index
+        fr.tikclip.ui.RejectEffect.play(dislike.first,dislike.second,avatarHolder,texture){
+            rejecting=false
+            if(isDestroyed || index!=at || clips.getOrNull(at)!=url) return@play
+            if(index<clips.lastIndex) open(index+1) else { advance=true; label(); more() }
+        }
     }
 
     private fun likeState(){
