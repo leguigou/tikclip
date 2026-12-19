@@ -17,6 +17,9 @@ Depuis la 0.4.0, le lecteur natif ouvre **Découvrir** ou le dernier fil choisi.
 - **Cœur J’aime** (colonne de droite, ou double toucher sur la vidéo) : la vidéo rejoint **Mes j’aime**, page en grille avec une vignette prise au moment du J’aime. Toucher une vignette relit les vidéos aimées à partir de celle-ci ; appui long pour retirer. Accès : appui long sur le cœur, menu ⋯, choix du fil ou Paramètres. Enregistré sur le téléphone (likes.db), rien n’est envoyé à TikTok.
 - **Barre de progression** en bas de la vidéo avec le chrono ; elle grossit sous le doigt pour se déplacer dans la vidéo.
 - **Croix** dans les champs de recherche pour effacer la saisie.
+- **Grille des miniatures** (bouton 4 carrés) : les vidéos de toutes les chaînes suivies, deux par ligne, de la plus récente à la plus ancienne, avec vues et texte ; « Vue » sur celles déjà regardées. Défilement infini : la base d’abord, puis les pages plus anciennes demandées à TikTok. Toucher une miniature la lit dans le fil Mes comptes.
+- **Base des vidéos** (profiles.db) : les vidéos de chaque chaîne sont enregistrées ; au démarrage et à l’ouverture de la grille, seules les nouveautés sont demandées (une chaîne au plus toutes les 20 minutes). Mes comptes lit depuis cette base.
+- **Menu ⋯** : « Ne plus suivre @… » (ou « Suivre ») en un toucher, avec Annuler. Les boutons sur la vidéo n’ont plus de légende.
 - **Pour toi** (compte TikTok connecté) : Découvrir devient le fil de recommandations de ton compte, récupéré dans une page TikTok invisible (son coupé, vidéos non téléchargées) ; repli sur les vidéos publiques si TikTok n’envoie rien.
 - **Vidéos déjà vues masquées** dans Pour toi / Découvrir et Mes comptes (history.db, réglage et effacement dans Paramètres › Lecture).
 - **Vidéos d’un compte en continu** : toucher une vidéo sur un profil la lit, puis on fait défiler toutes les vidéos du compte, chargées page par page jusqu’à la plus ancienne.

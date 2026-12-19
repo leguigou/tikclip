@@ -5,6 +5,7 @@ aussi les comptes réservés aux abonnés ou aux adultes qu'il peut voir dans Ti
 """
 import json
 import re
+import threading
 import time
 
 from yt_dlp import YoutubeDL
@@ -12,12 +13,19 @@ from yt_dlp.utils import traverse_obj
 
 _ydl = None
 _cookies = None
+_lock = threading.Lock()
 
 
 def _ie(cookies=None):
     """Un client par session : recréé quand on se connecte ou se déconnecte."""
     global _ydl, _cookies
     cookies = cookies or None
+    with _lock:
+        return _client(cookies)
+
+
+def _client(cookies):
+    global _ydl, _cookies
     if _ydl is None or cookies != _cookies:
         if _ydl is not None:
             _ydl.close()
@@ -65,6 +73,15 @@ def profile(name, cookies=None):
         "secUid": sec_uid,
         "status": detail.get("statusCode"),
     })
+
+
+def thumb(url, cookies=None):
+    """Miniature, texte et vues d'une vidéo seule (secours de la grille quand la liste n'en avait pas)."""
+    _ie(cookies)
+    info = _ydl.extract_info(url, download=False, process=False) or {}
+    cover = info.get("thumbnail") or traverse_obj(info, ("thumbnails", lambda _, t: t.get("id") == "cover", "url", any)) \
+        or traverse_obj(info, ("thumbnails", -1, "url"))
+    return json.dumps({"cover": cover, "text": info.get("description") or info.get("title"), "views": _int(info.get("view_count"))})
 
 
 def videos(sec_uid, name, cursor=0, cookies=None):

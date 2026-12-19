@@ -10,7 +10,7 @@ import android.graphics.drawable.Drawable
 internal enum class Glyph {
     EDIT, HOME, SHORTS, CHANNELS, LIBRARY, SEARCH, SETTINGS, BACK, MORE, HEART, HEART_FILLED, SHARE,
     PLUS, CHECK, LINK, EXTERNAL, HISTORY, DOWNLOAD, UPLOAD, SPARK, STUDIO, CLOSE, PLAY, CHEVRON, LIVE, LIST, TRASH, REFRESH, LOGOUT, DISLIKE, SEND, IMAGE,
-    COMMENT, SOUND, MUTED, CAPTIONS, PIP, CAMERA, PAUSE, AUTO_ON, AUTO_OFF, SKIP_BACK, SKIP_NEXT, FORWARD, FULLSCREEN, FULLSCREEN_EXIT, SPEED, PORTRAIT, CHEVRON_LEFT, SAVE, WATCH_LATER
+    COMMENT, SOUND, MUTED, CAPTIONS, PIP, CAMERA, PAUSE, AUTO_ON, AUTO_OFF, SKIP_BACK, SKIP_NEXT, FORWARD, FULLSCREEN, FULLSCREEN_EXIT, SPEED, PORTRAIT, CHEVRON_LEFT, SAVE, WATCH_LATER, GRID
 }
 
 internal class GlyphDrawable(private val glyph: Glyph, private val ink: Int, private val size: Int = -1,
@@ -164,6 +164,13 @@ internal class GlyphDrawable(private val glyph: Glyph, private val ink: Int, pri
                 canvas.drawArc(6.5f, 6.5f, 17.5f, 17.5f, -45f, 90f, false, paint)
                 canvas.drawArc(2.5f, 2.5f, 21.5f, 21.5f, 135f, 90f, false, paint)
                 canvas.drawArc(2.5f, 2.5f, 21.5f, 21.5f, -45f, 90f, false, paint)
+            }
+            Glyph.GRID -> {
+                // Quatre carrés : la grille des miniatures.
+                canvas.drawRoundRect(3.5f, 3.5f, 10.5f, 10.5f, 2f, 2f, paint)
+                canvas.drawRoundRect(13.5f, 3.5f, 20.5f, 10.5f, 2f, 2f, paint)
+                canvas.drawRoundRect(3.5f, 13.5f, 10.5f, 20.5f, 2f, 2f, paint)
+                canvas.drawRoundRect(13.5f, 13.5f, 20.5f, 20.5f, 2f, 2f, paint)
             }
             Glyph.LIST -> {
                 for (y in listOf(6f, 12f, 18f)) canvas.drawLine(9f, y, 20f, y, paint)

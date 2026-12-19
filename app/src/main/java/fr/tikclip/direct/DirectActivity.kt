@@ -31,6 +31,9 @@ class DirectActivity : Activity() {
     private val channels by lazy { Channels(this) }
     private val likes by lazy { Likes(this) }
     private val profiles by lazy { Profiles(this) }
+    /** Vidéos de toutes les chaînes suivies, en base (grille et fil Mes comptes). */
+    private val library by lazy { Library(this,channels) }
+    private var libraryUrls=emptyList<String>()
     /** Toutes les vidéos du compte ouvert ont été chargées. */
     private var channelEnd=false
     private val history by lazy { History(this) }
@@ -51,6 +54,9 @@ class DirectActivity : Activity() {
     private var channel:String? = null
     private var sources = emptyList<String>()
     private var loading = false
+        set(value) { field=value; grid?.sync() }
+    /** Grille des miniatures du fil (bouton 4 carrés). */
+    private var grid:FeedGrid?=null
     private var advance = false
     private var active = false
     private var feedId = 0
@@ -131,10 +137,11 @@ class DirectActivity : Activity() {
     private fun LinearLayout.railAction(glyph:Glyph,caption:String,name:String,action:()->Unit):Triple<FrameLayout,ImageView,TextView> {
         val icon=kit.icon(glyph,white)
         val circle=overlayButton(glyph,name,action).apply { removeAllViews(); addView(icon,FrameLayout.LayoutParams(dp(26),dp(26),Gravity.CENTER)) }
-        val text=overlayText(12,true).apply { this.text=caption; gravity=Gravity.CENTER; importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+        // Pas de légende sous l’icône : elle reste dans le texte lu par TalkBack (contentDescription).
+        val text=overlayText(12,true).apply { this.text=caption; gravity=Gravity.CENTER; importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO; visibility=View.GONE }
         val holder=kit.column().apply { gravity=Gravity.CENTER_HORIZONTAL }
         holder.addView(circle,LinearLayout.LayoutParams(dp(48),dp(48)))
-        holder.addView(text,LinearLayout.LayoutParams(-2,-2).apply{topMargin=dp(3)})
+        holder.addView(text,LinearLayout.LayoutParams(-2,-2))
         addView(holder,LinearLayout.LayoutParams(-2,-2).apply{topMargin=dp(14)})
         return Triple(circle,icon,text)
     }
@@ -302,6 +309,8 @@ class DirectActivity : Activity() {
         fr.tikclip.ui.LikeEffect.force=settings.animations
         channels.migrate(prefs)
         TikTokAccount.load(this)
+        // Mise à jour des chaînes suivies au démarrage (chacune au plus toutes les 20 minutes).
+        if(accounts.isNotEmpty()) library.refresh { grid?.let{ libraryUrls=library.clips().map{it.url}; it.sync() } }
         personal=accounts.isNotEmpty() && prefs.getBoolean("personal",false)
         sources=feedSources(personal)
         savedInstanceState?.getStringArrayList("clips")?.let { clips.addAll(it) }
@@ -344,8 +353,8 @@ class DirectActivity : Activity() {
         header.addView(selector,LinearLayout.LayoutParams(-2,dp(40)).apply{marginEnd=dp(8)})
         header.addView(View(this),LinearLayout.LayoutParams(0,1,1f))
         fun headerButton(view:View)=header.addView(view,LinearLayout.LayoutParams(dp(44),dp(44)).apply{marginStart=dp(4)})
+        headerButton(overlayButton(Glyph.GRID,"Toutes les vidéos en miniatures"){showGrid()})
         headerButton(overlayButton(Glyph.SEARCH,"Chercher une chaîne"){search.show()})
-        headerButton(overlayButton(Glyph.LINK,"Ouvrir un lien TikTok"){prompt()})
         headerButton(overlayButton(Glyph.CHANNELS,"Mes abonnements"){openSubscriptions()})
         menu=overlayButton(Glyph.MORE,"Menu"){options()}
         updateDot=View(this).apply {
@@ -603,6 +612,8 @@ class DirectActivity : Activity() {
         clips.clear()
         sources=feedSources(mine)
         open(0)
+        // Mes comptes : les nouveautés des chaînes arrivent en arrière-plan.
+        if(mine) library.refresh { if(personal && channel==null && !liked && !loading && clips.size-index<=5) more() }
     }
 
     private fun label(){
@@ -610,11 +621,81 @@ class DirectActivity : Activity() {
             clips[index].substringAfter("/@","TikTok").substringBefore("/").let { "@$it  ·  ${index+1}/${clips.size}" }
         followState()
         likeState()
+        grid?.sync()
+    }
+
+    /** Grille des miniatures de toutes les chaînes suivies : la base tout de suite, puis les nouveautés. */
+    private fun showGrid(){
+        libraryUrls=library.clips().map{it.url}
+        val g=grid ?: FeedGrid(this,kit,window.decorView.findViewById(android.R.id.content),{libraryUrls},
+            { if(personal && channel==null && !liked) libraryUrls.indexOf(clips.getOrNull(index)) else -1 },
+            {"Mes comptes"},{library.busy},
+            { if(!library.busy) library.older { libraryUrls=library.clips().map{it.url}; grid?.sync() } },
+            { i -> playLibrary(i) },{ id -> history.seen(id) },
+            { if(accounts.isEmpty()) "suis des comptes avec la loupe" else "${accounts.size} compte${if(accounts.size>1)"s" else ""}" }).also{grid=it}
+        player?.pause()
+        g.show()
+        library.refresh { libraryUrls=library.clips().map{it.url}; grid?.sync() }
+    }
+
+    /** Vidéo touchée dans la grille : le fil Mes comptes reprend à partir d’elle. */
+    private fun playLibrary(i:Int){
+        personal=true
+        liked=false
+        channel=null
+        prefs.edit().putBoolean("personal",true).apply()
+        selector.text=feedLabel()
+        feedId++
+        loading=false
+        failures=0
+        discardWarm()
+        clips.clear()
+        clips.addAll(libraryUrls)
+        sources=emptyList()
+        open(i.coerceIn(0,(clips.size-1).coerceAtLeast(0)))
+    }
+
+    /** Fil Mes comptes depuis la base : 30 vidéos de plus à chaque fois, puis des pages plus anciennes. */
+    private fun moreFromLibrary(){
+        loading=true
+        val id=feedId
+        discovery.execute {
+            val all=runCatching{library.clips().map{it.url}}.getOrDefault(emptyList())
+            runOnUiThread {
+                if(id!=feedId || !active)return@runOnUiThread
+                val have=clips.toHashSet()
+                val skip=if(hideSeen()) history.ids() else emptySet()
+                val fresh=all.filter{it !in have && it.substringAfterLast('/') !in skip}.take(30)
+                if(fresh.isNotEmpty()){
+                    loading=false
+                    val old=clips.size
+                    clips.addAll(fresh)
+                    label()
+                    if(old==0 || advance)open(old) else if(ready)preload()
+                    return@runOnUiThread
+                }
+                library.older { more ->
+                    if(id!=feedId || !active)return@older
+                    loading=false
+                    if(more){ more(); return@older }
+                    advance=false
+                    if(library.busy) return@older
+                    val text=if(accounts.isEmpty()) "Aucun compte suivi · cherche-en avec la loupe" else if(hideSeen()) "Tu as déjà vu toutes les vidéos de tes comptes" else "Aucune vidéo accessible"
+                    if(clips.isEmpty()) status.text=text else toast(text)
+                }
+            }
+        }
+    }
+
+    @Deprecated("Retour : ferme d’abord la grille")
+    override fun onBackPressed(){
+        if(grid?.showing==true) grid?.hide() else super.onBackPressed()
     }
 
     private fun more(){
         if(loading || !active)return
         channel?.let { moreFromProfile(it); return }
+        if(personal && !liked){ moreFromLibrary(); return }
         if(sources.isEmpty())return
         loading=true
         val id=feedId
@@ -977,8 +1058,25 @@ class DirectActivity : Activity() {
         }
     }
     private fun options(){
-        kit.options("TikClip · ${updates.version}",listOf(
+        // Suivre / ne plus suivre le créateur de la vidéo en un toucher, avec « Annuler » dans le bandeau.
+        val name=clips.getOrNull(index)?.let(::author).orEmpty()
+        val follow=if(name.isEmpty()) null else if(channels.isFollowed(name))
+            Triple(Glyph.CLOSE,"Ne plus suivre @$name"){
+                val known=channels.all().firstOrNull{it.name==name}
+                channels.unfollow(name); followState()
+                kit.actionBanner("Abonnement retiré","@$name","Annuler",Glyph.BACK,{
+                    channels.follow(name,known?.let{Profile(it.name,it.title,it.avatar,it.followers,emptyList())}); followState()
+                },bottom=88,end=84)
+            }
+        else Triple(Glyph.PLUS,"Suivre @$name"){
+            if(!channels.follow(name,null)) toast("Limite de ${Channels.LIMIT} comptes atteinte")
+            else { search.complete(name); followState()
+                kit.actionBanner("Abonnement ajouté","@$name","Annuler",Glyph.BACK,{ channels.unfollow(name); followState() },bottom=88,end=84) }
+        }
+        kit.options("TikClip · ${updates.version}",listOfNotNull(follow)+listOf(
             Triple(if(muted)Glyph.SOUND else Glyph.MUTED,if(muted)"Activer le son" else "Couper le son"){muted=!muted;player?.volume=if(muted)0f else 1f},
+            Triple(Glyph.GRID,"Toutes les vidéos en miniatures"){showGrid()},
+            Triple(Glyph.LINK,"Ouvrir un lien TikTok"){prompt()},
             Triple(Glyph.HEART_FILLED,"Mes j’aime"){openLikes()},
             Triple(Glyph.CHANNELS,"Mes abonnements"){openSubscriptions()},
             Triple(Glyph.REFRESH,"Actualiser le fil"){refresh()},

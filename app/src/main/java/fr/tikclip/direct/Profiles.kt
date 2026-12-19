@@ -51,6 +51,12 @@ internal class Profiles(context:Context) : SQLiteOpenHelper(context.applicationC
             c.long(5)?.toInt(),c.getLong(6),c.getString(7).orEmpty(),c.getInt(8)==1)) }
     }
 
+    /** Vidéo enregistrée (toutes chaînes confondues), pour sa miniature. */
+    fun clip(id:String):Clip? = readableDatabase.query("clips",null,"id=?",arrayOf(id),null,null,null).use { c ->
+        if (!c.moveToFirst()) null else Clip(c.getString(0),c.getString(1),c.getString(2),c.getString(3),c.long(4),
+            c.long(5)?.toInt(),c.getLong(6),c.getString(7).orEmpty(),c.getInt(8)==1)
+    }
+
     fun known(name:String):Set<String> = readableDatabase.query("clips",arrayOf("id"),"author=?",arrayOf(name),null,null,null).use { c ->
         buildSet { while (c.moveToNext()) add(c.getString(0)) }
     }
@@ -122,6 +128,13 @@ internal class Profiles(context:Context) : SQLiteOpenHelper(context.applicationC
                     if (o.isNull("views")) null else o.optLong("views"),if (o.isNull("duration")) null else o.optInt("duration"),
                     o.optLong("created"),o.optString("text"),o.optBoolean("pinned"))
             },json.optLong("cursor"),json.optBoolean("more"))
+        }
+
+        /** Miniature d’une vidéo seule, via yt-dlp (secours de la grille). */
+        fun fetchThumb(context:Context, url:String):VideoMeta {
+            val json = JSONObject(module(context).callAttr("thumb",url,TikTokAccount.cookieFile(context)).toString())
+            return VideoMeta(if (json.isNull("cover")) null else json.optString("cover"),
+                if (json.isNull("text")) null else json.optString("text"), if (json.isNull("views")) null else json.optLong("views"))
         }
 
         private fun module(context:Context) = run {
