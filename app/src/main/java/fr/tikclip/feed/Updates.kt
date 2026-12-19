@@ -85,12 +85,31 @@ internal class Updates(private val activity: Activity, private val notify: (Bool
     private fun download(update: AvailableUpdate) {
         if (busy) return
         busy = true
-        val sheet = kit.sheet(Glyph.DOWNLOAD, "TikClip ${update.versionName}", "Téléchargement…", null, "Masquer")
+        // Barre de téléchargement aux couleurs de l’appli, avec le pourcentage et les Mo reçus.
+        val bar = android.widget.ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            progressTintList = android.content.res.ColorStateList.valueOf(kit.accent)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(kit.line)
+            scaleY = 2f
+        }
+        val detail = kit.label("", 13, kit.muted)
+        val extra = kit.column().apply {
+            setPadding(0, kit.dp(14), 0, kit.dp(4))
+            addView(bar, android.widget.LinearLayout.LayoutParams(-1, kit.dp(12)))
+            addView(detail.apply { setPadding(0, kit.dp(8), 0, 0) })
+        }
+        fun mb(bytes: Long) = "%.1f".format(java.util.Locale.FRENCH, bytes / 1_048_576.0)
+        val sheet = kit.sheet(Glyph.DOWNLOAD, "TikClip ${update.versionName}", "Téléchargement de la mise à jour…", null, "Masquer", extra = extra)
         val dialog = sheet.dialog.apply { setCancelable(false) }
         io.execute {
             val result = runCatching {
                 source.download(update) { n -> activity.runOnUiThread {
-                    if (dialog.isShowing) sheet.message.text = if (n < 100) "Téléchargement · $n %" else "Vérification…"
+                    if (!dialog.isShowing) return@runOnUiThread
+                    bar.setProgress(n, true)
+                    sheet.message.text = if (n < 100) "Téléchargement de la mise à jour… $n %" else "Vérification du fichier…"
+                    if (update.size > 0) detail.text = "${mb(update.size * n / 100)} / ${mb(update.size)} Mo"
+                    if (n >= 100) bar.isIndeterminate = true
                 } }
             }
             activity.runOnUiThread {

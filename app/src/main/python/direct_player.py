@@ -24,6 +24,10 @@ class Clip:
         self.client = YoutubeDL(options)
         self.response = None
         self.media = None
+        self.headers = {}
+        self.candidates = []
+        self.link = None
+        self.refreshed = False
         self.description = ""
 
     def resolve(self, link):
@@ -37,9 +41,17 @@ class Clip:
                     not parsed.hostname.endswith((".tiktok.com", ".tiktokcdn.com", ".tiktokcdn-eu.com")) or
                     info.get("has_drm") or info.get("id") != link.split("/")[-1]):
                 return "unavailable"
-            self.media = url
-            # Légende de la vidéo (avec ses #hashtags), affichée sur la vidéo.
-            self.description = str(info.get("description") or info.get("title") or "")[:2200]
+            self.link = link
+            # Adresse choisie d'abord, puis les autres MP4 (autre serveur TikTok) en secours si l'une est refusée (403).
+            self.candidates = [(url, dict(info.get("http_headers") or {}))]
+            for f in reversed(info.get("formats") or []):
+                other = f.get("url") or ""
+                if (other != url and f.get("ext") == "mp4" and f.get("vcodec") != "none" and other.startswith("https://")
+                        and (urlsplit(other).hostname or "").endswith((".tiktok.com", ".tiktokcdn.com", ".tiktokcdn-eu.com"))):
+                    self.candidates.append((other, dict(f.get("http_headers") or info.get("http_headers") or {})))
+            self.media, self.headers = self.candidates.pop(0)
+            # Légende de la vidéo (avec ses #hashtags) ; pas le titre par défaut « TikTok video #<numéro> ».
+            self.description = str(info.get("description") or "")[:2200]
             return "ok"
         except Exception as exc:
             return failure(exc)
@@ -48,9 +60,26 @@ class Clip:
         return self.description
 
     def open(self, offset):
+        result = self._open(offset)
+        # 403 / 410 : l'adresse a expiré ou ce serveur refuse ; autre version de la vidéo, puis nouvelle résolution du lien.
+        while result in ("http_403", "http_410", "http_404"):
+            if self.candidates:
+                self.media, self.headers = self.candidates.pop(0)
+            elif not self.refreshed and self.link:
+                self.refreshed = True
+                if self.resolve(self.link) != "ok":
+                    return result
+            else:
+                return result
+            result = self._open(offset)
+        return result
+
+    def _open(self, offset):
         self.close()
         try:
-            headers = {"Range": f"bytes={offset}-"} if offset else {}
+            headers = dict(self.headers)
+            if offset:
+                headers["Range"] = f"bytes={offset}-"
             self.response = self.client.urlopen(Request(self.media, headers=headers))
             r = self.response
             if r.status not in (200, 206):

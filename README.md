@@ -24,6 +24,10 @@ Depuis la 0.4.0, le lecteur natif ouvre **Découvrir** ou le dernier fil choisi.
 - **Vidéos déjà vues masquées** dans Pour toi / Découvrir et Mes comptes (history.db, réglage et effacement dans Paramètres › Lecture).
 - **Vidéos d’un compte en continu** : toucher une vidéo sur un profil la lit, puis on fait défiler toutes les vidéos du compte, chargées page par page jusqu’à la plus ancienne.
 - **Mises à jour en popin** : au démarrage, une popin annonce chaque nouvelle version (taille, version installée) avec Mettre à jour ou Plus tard ; après « Plus tard », elle revient au plus une fois par jour.
+- **Chargement visible** : une roue au centre de la vidéo pendant la recherche du fil, la lecture du lien et l’attente de la première image ; message d’erreur clair (« TikTok a refusé la vidéo »…).
+- **Infos techniques** (Paramètres › Lecture vidéo, désactivées par défaut) : résolution, temps de chargement et code d’erreur sur la vidéo.
+- **Erreurs 403** : la vidéo est demandée avec l’en-tête attendu par TikTok ; si une adresse est refusée ou expirée, TikClip essaie les autres versions de la vidéo puis relit le lien.
+- **Mise à jour** : barre de téléchargement avec pourcentage et Mo reçus.
 - **Recherche de vidéos par mots-clés** : la loupe a deux onglets, « Comptes » et « Vidéos ». Dans « Vidéos », des mots-clés (ou un #hashtag) ouvrent un fil infini des résultats TikTok ; recherches récentes (retirables) et tes hashtags préférés en raccourcis. Lu par une page TikTok cachée, au mieux avec le compte connecté.
 - **Hashtags et vidéos similaires** : la légende s’affiche sur la vidéo et ses #hashtags ouvrent un fil infini des vidéos du hashtag ; menu ⋯ › « Vidéos similaires » ouvre les vidéos que TikTok juge proches. Lu par une page TikTok cachée, au mieux avec le compte connecté.
 - **Mélange de tes goûts** : une fois sur deux, « Pour toi » reçoit aussi des vidéos similaires à tes j’aime et aux vidéos vues jusqu’au bout, ou de tes hashtags préférés (Paramètres › Recommandations, désactivable).
