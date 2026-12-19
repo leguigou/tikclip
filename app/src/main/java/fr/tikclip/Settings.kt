@@ -42,6 +42,11 @@ internal class Settings(context: Context) {
         get() = prefs.getBoolean("capture_preview", true)
         set(value) = prefs.edit().putBoolean("capture_preview", value).apply()
 
+    /** Limite du cache des miniatures, en Mo. */
+    var coverBudgetMb: Int
+        get() = prefs.getInt("cover_budget_mb", Storage.DEFAULT_MB)
+        set(value) = prefs.edit().putInt("cover_budget_mb", value).apply()
+
     companion object {
         const val SYSTEM = "system"
         const val LIGHT = "light"

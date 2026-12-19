@@ -32,7 +32,7 @@ class SettingsActivity : Activity() {
         PLAYBACK("Lecture vidéo", Glyph.PLAY, 0xFF3B82F6.toInt(), "son muet préchargement suivante déjà vues historique image par image"),
         CAPTURES("Captures", Glyph.CAMERA, 0xFF14B8A6.toInt(), "png image photo miniature popin partager"),
         STATS("Statistiques et mesures", Glyph.LIST, 0xFFF59E0B.toInt(), "stats temps chargement première image réseau données csv exporter mesures"),
-        STORAGE("Stockage", Glyph.HISTORY, 0xFF10B981.toInt(), "cache profils vignettes miniatures base données vider espace"),
+        STORAGE("Stockage", Glyph.HISTORY, 0xFF10B981.toInt(), "cache profils vignettes miniatures base données vider espace limite alloué mémoire taille mo go navigateur"),
         UPDATES("Mises à jour", Glyph.DOWNLOAD, 0xFF6366F1.toInt(), "version apk télécharger installer nouvelle")
     }
 
@@ -109,7 +109,7 @@ class SettingsActivity : Activity() {
             if (settings.hideSeen) "vues masquées" else "vues affichées").joinToString(" · ")
         Page.CAPTURES -> "PNG dans Pictures/TikClip"
         Page.STATS -> "Temps de chargement, données, export CSV"
-        Page.STORAGE -> "Profils, miniatures · ${size(File(cacheDir, "covers")) / 1_048_576} Mo"
+        Page.STORAGE -> "Miniatures ${Storage.label(size(Storage.covers(this)))} sur ${Storage.budget(Storage.budgetMb(this))} · caches, données"
         Page.UPDATES -> "Version installée · $version"
     }
 
@@ -301,20 +301,183 @@ class SettingsActivity : Activity() {
         }
     }
 
+    /** Une catégorie de l’espace occupé : couleur dans la barre, taille, détail et action « Vider » (null = non vidable). */
+    private class CacheRow(val glyph: Glyph, val color: Int, val title: String, val detail: String, val bytes: Long,
+                           val amount: String, val bulk: Boolean = true, val clear: (() -> Unit)?)
+
+    /** Dossiers temporaires du navigateur intégré (connexion TikTok, Pour toi). */
+    private fun browserDirs() = cacheDir.listFiles().orEmpty().filter { it.name !in setOf("covers", "updates") }
+
+    /**
+     * Stockage façon DigTube : limite du cache des miniatures, total en grand avec barre segmentée,
+     * détail par catégorie du plus gros au plus petit, « Vider » par ligne, « Tout vider », puis tes données personnelles.
+     */
     private fun storage() {
-        val covers = File(cacheDir, "covers")
-        card(Glyph.HISTORY, "Profils et vidéos enregistrés", "Base des profils et vidéos de tes chaînes, et miniatures en cache (${size(covers) / 1_048_576} Mo).") { box ->
-            box.addView(kit.label("Elle permet d’ouvrir la grille et les profils tout de suite, puis de ne demander à TikTok que les nouveautés.",
-                13, kit.muted).apply { setPadding(0, 0, 0, kit.dp(4)) })
-            box.addView(link(Glyph.TRASH, "Vider les miniatures") {
-                covers.deleteRecursively(); toast("Miniatures effacées : elles seront rechargées"); render()
-            })
-            box.addView(link(Glyph.TRASH, "Vider les profils et vidéos enregistrés", danger = true) {
-                kit.sheet(Glyph.TRASH, "Vider la base ?", "Profils et vidéos seront relus depuis TikTok. Tes abonnements, j’aime et ton historique sont gardés.", "Vider") {
-                    fr.tikclip.direct.Profiles(this).clear(); covers.deleteRecursively(); render(); true
-                }
-            })
+        card(Glyph.HISTORY, "Cache des miniatures", "Espace maximal alloué aux miniatures. Les moins récemment vues partent en premier.") { box ->
+            val current = Storage.budgetMb(this)
+            val chips = kit.row()
+            Storage.budgets.forEach { (mb, name) ->
+                chips.addView(chip("$name · ${Storage.budget(mb)}", current == mb) {
+                    settings.coverBudgetMb = mb
+                    io.execute {
+                        val freed = Storage.trimCovers(applicationContext)
+                        runOnUiThread {
+                            if (isDestroyed) return@runOnUiThread
+                            if (freed > 0) toast("${Storage.label(freed)} libérés")
+                            render()
+                        }
+                    }
+                })
+            }
+            box.addView(android.widget.HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(chips)
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = kit.dp(6) })
+            box.addView(kit.label("Tes captures, j’aime, abonnements et historique ne comptent pas dans cette limite et sont conservés.",
+                13, kit.muted).apply { setPadding(0, kit.dp(8), 0, 0) })
         }
+        card(Glyph.LIST, "Espace utilisé", "Détail de ce que TikClip garde sur ce téléphone.") { box ->
+            val content = kit.column()
+            content.addView(kit.label("Calcul de l’espace utilisé…", 14, kit.muted).apply { setPadding(kit.dp(2), kit.dp(12), 0, kit.dp(12)) })
+            box.addView(content)
+            // La mémoire vive se lit ici ; les tailles disque en arrière-plan.
+            val ram = fr.tikclip.direct.FeedGrid.memoryBytes() + fr.tikclip.direct.ProfileActivity.memoryBytes()
+            io.execute {
+                val covers = Storage.covers(this)
+                val coverBytes = Storage.size(covers)
+                val coverCount = Storage.count(covers)
+                val limit = Storage.budgetMb(this) * 1024L * 1024
+                val profilesDb = Storage.database(this, "profiles.db")
+                val (accounts, clips) = runCatching {
+                    val db = fr.tikclip.direct.Profiles(this).readableDatabase
+                    fun count(table: String) = db.rawQuery("select count(*) from $table", null).use { it.moveToFirst(); it.getInt(0) }
+                    count("accounts") to count("clips")
+                }.getOrDefault(0 to 0)
+                val browser = browserDirs().sumOf(Storage::size)
+                val updates = Storage.size(Storage.updates(this))
+                val measures = log.length() + File(filesDir, "direct-previous.csv").length()
+                val engine = Storage.size(File(filesDir, "chaquopy"))
+                val personal = listOf("channels.db", "likes.db", "history.db").sumOf { Storage.database(this, it) } +
+                    Storage.size(File(filesDir, "likes")) + Storage.size(File(dataDir, "shared_prefs")) + Storage.size(noBackupFilesDir)
+                val rows = listOf(
+                    CacheRow(Glyph.IMAGE, kit.accent, "Miniatures des vidéos", "Aperçus de la grille, des profils et des bandeaux.",
+                        coverBytes, "${plural(coverCount, "image")} · ${(coverBytes * 100 / maxOf(limit, 1)).coerceAtMost(100)} % de la limite de ${Storage.budget(Storage.budgetMb(this))}") {
+                        covers.deleteRecursively()
+                        fr.tikclip.direct.FeedGrid.evict(); fr.tikclip.direct.ProfileActivity.evict()
+                    },
+                    CacheRow(Glyph.CHANNELS, 0xFF16B8A0.toInt(), "Profils et vidéos enregistrés",
+                        "Ouvre la grille et les profils tout de suite ; seules les nouveautés sont redemandées à TikTok.",
+                        profilesDb, "${plural(accounts, "profil")} · ${plural(clips, "vidéo")}") { fr.tikclip.direct.Profiles(this).clear() },
+                    CacheRow(Glyph.EXTERNAL, 0xFF4F7DFF.toInt(), "Navigateur TikTok", "Fichiers temporaires de la connexion et de « Pour toi ». Tu restes connecté.",
+                        browser, "Cache du navigateur intégré") {
+                        runCatching { android.webkit.WebView(this).apply { clearCache(true); destroy() } }
+                        browserDirs().forEach { it.deleteRecursively() }
+                    },
+                    CacheRow(Glyph.DOWNLOAD, 0xFF8A8FA3.toInt(), "Mises à jour téléchargées", "Fichiers d’installation de TikClip déjà utilisés.",
+                        updates, if (updates > 0) "Fichier APK conservé" else "Aucun fichier") {
+                        Storage.updates(this).listFiles().orEmpty().forEach { it.deleteRecursively() }
+                    },
+                    CacheRow(Glyph.LIST, 0xFFF5A524.toInt(), "Mesures de lecture", "Servent aux statistiques. Non vidées par « Tout vider ».",
+                        measures, if (measures > 0) "Fichiers CSV" else "Aucune mesure", bulk = false) {
+                        log.delete(); File(filesDir, "direct-previous.csv").delete()
+                    },
+                    CacheRow(Glyph.PLAY, 0xFF9B6BFF.toInt(), "Moteur de lecture", "yt-dlp et Python, nécessaires pour lire les vidéos : non vidable.",
+                        engine, "Installé avec l’application", bulk = false, clear = null),
+                    CacheRow(Glyph.SPARK, kit.accentEnd, "Images en mémoire vive", "Prêtes à l’affichage, libérées automatiquement si le téléphone manque de mémoire.",
+                        0, "${Storage.label(ram)} sur 28 Mo") {
+                        fr.tikclip.direct.FeedGrid.evict(); fr.tikclip.direct.ProfileActivity.evict()
+                    },
+                )
+                runOnUiThread { if (!isDestroyed && content.isAttachedToWindow) renderStorage(content, rows, personal) }
+            }
+        }
+    }
+
+    private fun renderStorage(content: LinearLayout, all: List<CacheRow>, personal: Long) {
+        content.removeAllViews()
+        val rows = all.sortedByDescending { it.bytes }
+        val total = rows.sumOf { it.bytes }
+        content.addView(kit.label("Espace occupé par TikClip", 13, kit.muted, true).apply { setPadding(kit.dp(2), kit.dp(8), 0, 0) })
+        content.addView(kit.label(Storage.label(total + personal), 28, kit.ink, true))
+        val bar = kit.row().apply {
+            background = kit.rounded(kit.surface, 999)
+            outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+            clipToOutline = true
+        }
+        (rows.map { it.color to it.bytes } + (kit.accentSurface to personal)).filter { it.second > 0 }.forEach { (color, bytes) ->
+            bar.addView(View(this).apply { setBackgroundColor(color) },
+                LinearLayout.LayoutParams(0, -1, maxOf(bytes.toFloat() / maxOf(total + personal, 1), .015f)))
+        }
+        content.addView(bar, LinearLayout.LayoutParams(-1, kit.dp(14)).apply { setMargins(0, kit.dp(8), 0, kit.dp(10)) })
+
+        rows.forEach { item ->
+            val line = kit.row().apply {
+                background = kit.rounded(kit.surface, 18)
+                setPadding(kit.dp(12), kit.dp(10), kit.dp(8), kit.dp(10))
+            }
+            line.addView(android.widget.FrameLayout(this).apply {
+                background = kit.rounded((item.color and 0xFFFFFF) or 0x2E000000, 12)
+                addView(kit.icon(item.glyph, item.color), android.widget.FrameLayout.LayoutParams(kit.dp(18), kit.dp(18), Gravity.CENTER))
+            }, LinearLayout.LayoutParams(kit.dp(38), kit.dp(38)))
+            val copy = kit.column().apply { setPadding(kit.dp(12), 0, kit.dp(8), 0) }
+            val titleRow = kit.row()
+            titleRow.addView(kit.label(item.title, 15, kit.ink, true).apply { maxLines = 2 }, LinearLayout.LayoutParams(0, -2, 1f))
+            titleRow.addView(kit.label(if (item.bytes > 0) Storage.label(item.bytes) else "—", 14, item.color, true).apply { setPadding(kit.dp(6), 0, 0, 0) })
+            copy.addView(titleRow)
+            copy.addView(kit.label(item.detail, 12, kit.muted))
+            copy.addView(kit.label(item.amount, 12, kit.ink).apply { setPadding(0, kit.dp(2), 0, 0) })
+            line.addView(copy, LinearLayout.LayoutParams(0, -2, 1f))
+            item.clear?.let { clear ->
+                line.addView(kit.label("Vider", 13, item.color, true).apply {
+                    gravity = Gravity.CENTER
+                    minHeight = kit.dp(36)
+                    setPadding(kit.dp(14), 0, kit.dp(14), 0)
+                    background = kit.ripple(android.graphics.drawable.GradientDrawable().apply {
+                        setColor(kit.card); cornerRadius = kit.dp(18).toFloat(); setStroke(kit.dp(1), (item.color and 0xFFFFFF) or 0x66000000)
+                    }, 18)
+                    isFocusable = true
+                    contentDescription = "Vider : ${item.title}"
+                    setOnClickListener {
+                        io.execute {
+                            runCatching { if (item.glyph == Glyph.EXTERNAL) runOnUiThread { clear() } else clear() }
+                            runOnUiThread {
+                                if (isDestroyed) return@runOnUiThread
+                                toast(if (item.bytes > 0) "${item.title} : ${Storage.label(item.bytes)} libérés" else "${item.title} : vidé")
+                                render()
+                            }
+                        }
+                    }
+                })
+            }
+            content.addView(line, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, kit.dp(4), 0, kit.dp(4)) })
+        }
+
+        val bulk = rows.filter { it.bulk && it.clear != null }
+        val freeable = bulk.sumOf { it.bytes }
+        content.addView(link(Glyph.TRASH, "Tout vider · ${Storage.label(freeable)}", danger = true) {
+            kit.sheet(Glyph.TRASH, "Vider tous les caches ?",
+                "${Storage.label(freeable)} seront libérés. Miniatures et profils se rechargeront au fil de la navigation.\n\n" +
+                    "Tes abonnements, j’aime, historique, réglages, connexion TikTok et mesures sont conservés.", "Tout vider") {
+                bulk.filter { it.glyph == Glyph.EXTERNAL }.forEach { runCatching { it.clear?.invoke() } }
+                io.execute {
+                    bulk.filter { it.glyph != Glyph.EXTERNAL }.forEach { runCatching { it.clear?.invoke() } }
+                    runOnUiThread { if (!isDestroyed) { toast("Caches vidés : ${Storage.label(freeable)} libérés"); render() } }
+                }
+                true
+            }
+        }.apply { setPadding(kit.dp(4), kit.dp(10), kit.dp(4), kit.dp(4)) })
+
+        // Les données personnelles ne sont pas un cache : jamais vidées ici.
+        val mine = kit.row().apply {
+            background = kit.rounded(kit.accentSurface, 18)
+            setPadding(kit.dp(12), kit.dp(10), kit.dp(12), kit.dp(10))
+        }
+        mine.addView(kit.icon(Glyph.HEART_FILLED, kit.accent), LinearLayout.LayoutParams(kit.dp(20), kit.dp(20)))
+        val copy = kit.column().apply { setPadding(kit.dp(12), 0, 0, 0) }
+        copy.addView(kit.label("Tes données personnelles · ${Storage.label(personal)}", 14, kit.ink, true))
+        copy.addView(kit.label("Abonnements, j’aime, historique des vidéos vues, réglages et connexion TikTok : jamais touchés ici.", 12, kit.muted))
+        mine.addView(copy, LinearLayout.LayoutParams(0, -2, 1f))
+        content.addView(mine, LinearLayout.LayoutParams(-1, -2).apply { topMargin = kit.dp(10) })
     }
 
     private fun updates() {

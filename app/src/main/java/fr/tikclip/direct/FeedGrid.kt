@@ -219,6 +219,7 @@ internal class FeedGrid(
             if (panel == null) return@execute
             var info = Covers.get(id) ?: profiles.clip(id)?.let { VideoMeta(it.cover, it.text, it.views) }
             var bitmap = if (file.isFile) runCatching { BitmapFactory.decodeFile(file.path) }.getOrNull() else null
+            if (bitmap != null) fr.tikclip.Storage.touch(file)
             if (bitmap == null && info?.cover == null) {
                 info = runCatching { Profiles.fetchThumb(activity, url) }.getOrNull()
                 info?.let { Covers.put(id, it.cover, it.text, it.views) }
@@ -250,5 +251,8 @@ internal class FeedGrid(
         private val memory = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
             override fun sizeOf(key: String, value: Bitmap) = value.byteCount
         }
+        /** Images de la grille en mémoire vive (octets). */
+        fun memoryBytes() = memory.size().toLong()
+        fun evict() = memory.evictAll()
     }
 }

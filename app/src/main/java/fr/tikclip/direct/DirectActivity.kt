@@ -309,6 +309,8 @@ class DirectActivity : Activity() {
         fr.tikclip.ui.LikeEffect.force=settings.animations
         channels.migrate(prefs)
         TikTokAccount.load(this)
+        // Miniatures ramenées sous la limite choisie dans Paramètres › Stockage.
+        if(savedInstanceState==null) cleanup.execute { fr.tikclip.Storage.trimCovers(applicationContext) }
         // Mise à jour des chaînes suivies au démarrage (chacune au plus toutes les 20 minutes).
         if(accounts.isNotEmpty()) library.refresh { grid?.let{ libraryUrls=library.clips().map{it.url}; it.sync() } }
         personal=accounts.isNotEmpty() && prefs.getBoolean("personal",false)
