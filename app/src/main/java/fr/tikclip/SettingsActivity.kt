@@ -105,7 +105,7 @@ class SettingsActivity : Activity() {
     /** Résumé affiché sous chaque rubrique du menu. */
     private fun summary(p: Page): String = when (p) {
         Page.ACCOUNT -> if (fr.tikclip.direct.TikTokAccount.connected(this)) "Connecté · Pour toi activé" else "Non connecté · contenus publics"
-        Page.SUBSCRIPTIONS -> "${plural(Channels(this).count(), "compte")} sur ${Channels.LIMIT}"
+        Page.SUBSCRIPTIONS -> plural(Channels(this).count(), "compte") + " suivi" + if (Channels(this).count() > 1) "s" else ""
         Page.LIKES -> plural(fr.tikclip.direct.Likes(this).count(), "vidéo") + " aimée" + if (fr.tikclip.direct.Likes(this).count() > 1) "s" else ""
         Page.BLOCKED -> fr.tikclip.direct.Blocked(this).count().let { if (it == 0) "Aucun profil masqué" else plural(it, "profil") + " masqué" + if (it > 1) "s" else "" }
         Page.TASTES -> if (settings.mixTastes) "Similaires et hashtags mélangés à Pour toi" else "Mélange désactivé"
@@ -258,7 +258,7 @@ class SettingsActivity : Activity() {
 
     private fun subscriptions() {
         val count = Channels(this).count()
-        card(Glyph.CHANNELS, "Abonnements", "$count compte${if (count > 1) "s" else ""} suivi${if (count > 1) "s" else ""} sur ${Channels.LIMIT}, enregistrés sur ce téléphone.") { box ->
+        card(Glyph.CHANNELS, "Abonnements", "$count compte${if (count > 1) "s" else ""} suivi${if (count > 1) "s" else ""}, sans limite, enregistrés sur ce téléphone.") { box ->
             box.addView(switch("Photo du créateur sur la vidéo", "Avec la pastille « + » pour suivre. Lit le profil public de chaque nouveau créateur.",
                 settings.avatars) { settings.avatars = it })
             box.addView(link(Glyph.LIST, "Voir mes abonnements") { startActivity(Intent(this, SubscriptionsActivity::class.java)) })

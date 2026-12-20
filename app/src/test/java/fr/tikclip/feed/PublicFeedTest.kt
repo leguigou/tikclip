@@ -8,10 +8,11 @@ class PublicFeedTest {
         assertEquals(listOf("user.1","other"), PublicFeed.accounts(
             "@User.1, https://www.tiktok.com/@other?lang=fr\nuser.1"))
         assertTrue(PublicFeed.accounts("  ").isEmpty())
-        for (invalid in listOf("https://example.com/@user","@a/video/1","@","@end.",
-            (1..51).joinToString(","){"user$it"})) {
+        for (invalid in listOf("https://example.com/@user","@a/video/1","@","@end.")) {
             assertTrue(runCatching { PublicFeed.accounts(invalid) }.isFailure)
         }
+        // Pas de limite de nombre de comptes.
+        assertEquals(300, PublicFeed.accounts((1..300).joinToString(","){"user$it"}).size)
     }
 
     @Test fun onlyVideosOfSelectedCreator() {

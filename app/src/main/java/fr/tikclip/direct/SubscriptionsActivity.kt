@@ -71,8 +71,8 @@ class SubscriptionsActivity : Activity() {
         val all = channels.all()
         (window.decorView.findViewWithTag<android.widget.TextView>("subtitle"))?.text = when (all.size) {
             0 -> "Aucun compte suivi"
-            1 -> "1 compte suivi sur ${Channels.LIMIT}"
-            else -> "${all.size} comptes suivis sur ${Channels.LIMIT}"
+            1 -> "1 compte suivi"
+            else -> "${all.size} comptes suivis"
         }
         body.removeAllViews()
         if (all.isEmpty()) { empty(); return }
