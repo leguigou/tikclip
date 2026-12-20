@@ -265,7 +265,7 @@ internal class ChannelSearch(
             row.isEnabled = false
             detail.text = "Recherche du profil…"
             network.execute {
-                val found = runCatching { PublicFeed.lookup(name) }
+                val found = runCatching { PublicFeed.lookup(name, true) }
                 activity.runOnUiThread {
                     if (expected != token || dialog?.isShowing != true) return@runOnUiThread
                     row.isEnabled = true
@@ -410,7 +410,9 @@ internal class ChannelSearch(
     /** Complète en arrière-plan le nom et la photo d’un compte suivi depuis le lecteur. */
     fun complete(name: String, done: ((Profile) -> Unit)? = null) {
         network.execute {
+            if (!Gate.open()) return@execute
             val profile = runCatching { PublicFeed.lookup(name) }.getOrNull() ?: return@execute
+            remember(profile)
             activity.runOnUiThread {
                 profiles[name] = profile
                 if (channels.isFollowed(name)) channels.follow(name, profile)
@@ -422,6 +424,22 @@ internal class ChannelSearch(
     /** Profil déjà lu (photo, nom), ou lecture en arrière-plan puis [done]. */
     fun profile(name: String, done: (Profile) -> Unit) {
         profiles[name]?.let { done(it); return }
+        remembered(name)?.let { profiles[name] = it; done(it); return }
         complete(name, done)
     }
+
+    /** Photos et noms des créateurs vus dans le fil, gardés 7 jours sur le téléphone : une seule requête par créateur. */
+    private val known = activity.getSharedPreferences("creators", android.content.Context.MODE_PRIVATE)
+
+    private fun remember(p: Profile) {
+        if (known.all.size > 3000) known.edit().clear().apply()
+        known.edit().putString(p.name, org.json.JSONObject().put("t", p.title ?: "").put("a", p.avatar ?: "")
+            .put("f", p.followers ?: -1).put("at", System.currentTimeMillis()).toString()).apply()
+    }
+
+    private fun remembered(name: String): Profile? = runCatching {
+        val o = org.json.JSONObject(known.getString(name, null) ?: return null)
+        if (System.currentTimeMillis() - o.getLong("at") > 7 * 86_400_000L) return null
+        Profile(name, o.optString("t").ifEmpty { null }, o.optString("a").ifEmpty { null }, o.optLong("f").takeIf { it >= 0 }, emptyList())
+    }.getOrNull()
 }

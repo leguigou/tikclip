@@ -68,7 +68,9 @@ internal object PublicFeed {
     }
 
     /** Recherche d’un compte : page publique du profil, sans connexion. */
-    fun lookup(name:String):Profile {
+    fun lookup(name:String, foreground:Boolean = false):Profile = Gate.call(foreground) { lookupNow(name) }
+
+    private fun lookupNow(name:String):Profile {
         val embed = try { details(download("/embed/@$name"),name) } catch (e:HttpStatus) {
             if (e.code !in 400..499) throw e
             null
@@ -130,8 +132,9 @@ internal object PublicFeed {
     /** En-tête Cookie de la session TikTok (voir TikTokAccount), ou null : lecture anonyme. */
     @Volatile var cookie:String? = null
 
-    fun fetch(name:String):List<String> {
-        val html = download(if (name.isEmpty()) "/foryou?lang=fr" else "/embed/@$name")
+    /** [foreground] : demandé par l’utilisateur (fil en cours) ; sinon requête d’arrière-plan régulée par [Gate]. */
+    fun fetch(name:String, foreground:Boolean = true):List<String> {
+        val html = Gate.call(foreground) { download(if (name.isEmpty()) "/foryou?lang=fr" else "/embed/@$name") }
         return if (name.isEmpty()) discovery(html) else profile(html,name)
     }
 

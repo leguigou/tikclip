@@ -109,8 +109,8 @@ internal class Profiles(context:Context) : SQLiteOpenHelper(context.applicationC
 
     companion object {
         /** Lecture du profil sur TikTok (réseau, hors du fil principal). */
-        fun fetchAccount(context:Context, name:String):Account {
-            val json = JSONObject(module(context).callAttr("profile",name,TikTokAccount.cookieFile(context)).toString())
+        fun fetchAccount(context:Context, name:String, foreground:Boolean = false):Account {
+            val json = JSONObject(Gate.call(foreground) { module(context).callAttr("profile",name,TikTokAccount.cookieFile(context)).toString() })
             fun long(key:String) = if (json.isNull(key)) null else json.optLong(key)
             fun text(key:String) = if (json.isNull(key)) null else json.optString(key).ifEmpty { null }
             return Account(json.optString("name",name),text("title"),text("avatar"),text("bio"),json.optBoolean("verified"),
@@ -119,8 +119,8 @@ internal class Profiles(context:Context) : SQLiteOpenHelper(context.applicationC
         }
 
         /** Une page de vidéos à partir de [cursor] (0 : les plus récentes). */
-        fun fetchClips(context:Context, account:Account, cursor:Long):ClipPage {
-            val json = JSONObject(module(context).callAttr("videos",account.secUid,account.name,cursor,TikTokAccount.cookieFile(context)).toString())
+        fun fetchClips(context:Context, account:Account, cursor:Long, foreground:Boolean = false):ClipPage {
+            val json = JSONObject(Gate.call(foreground) { module(context).callAttr("videos",account.secUid,account.name,cursor,TikTokAccount.cookieFile(context)).toString() })
             val items = json.getJSONArray("items")
             return ClipPage((0 until items.length()).map { i ->
                 val o = items.getJSONObject(i)
@@ -132,7 +132,7 @@ internal class Profiles(context:Context) : SQLiteOpenHelper(context.applicationC
 
         /** Miniature d’une vidéo seule, via yt-dlp (secours de la grille). */
         fun fetchThumb(context:Context, url:String):VideoMeta {
-            val json = JSONObject(module(context).callAttr("thumb",url,TikTokAccount.cookieFile(context)).toString())
+            val json = JSONObject(Gate.call(false) { module(context).callAttr("thumb",url,TikTokAccount.cookieFile(context)).toString() })
             return VideoMeta(if (json.isNull("cover")) null else json.optString("cover"),
                 if (json.isNull("text")) null else json.optString("text"), if (json.isNull("views")) null else json.optLong("views"))
         }

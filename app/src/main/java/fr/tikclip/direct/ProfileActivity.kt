@@ -86,7 +86,9 @@ class ProfileActivity : Activity() {
         clips = profiles.clips(name)
         renderHeader()
         more()
-        refresh()
+        // Profil relu il y a moins de 15 min (ici ou par la mise à jour des comptes) : pas de nouvelle requête.
+        val known = account
+        if (known == null || clips.isEmpty() || known.secUid == null || System.currentTimeMillis() - known.updated > 15 * 60_000L) refresh()
     }
 
     // ——— Fiche ———
@@ -201,19 +203,19 @@ class ProfileActivity : Activity() {
         work.execute {
             val result = runCatching {
                 val old = profiles.account(name)
-                var fresh = Profiles.fetchAccount(this, name)
+                var fresh = Profiles.fetchAccount(this, name, true)
                 if (fresh.secUid == null && old?.secUid != null) fresh = fresh.copy(secUid = old.secUid)
                 profiles.saveAccount(fresh)
                 if (channels.isFollowed(name)) channels.follow(name, Profile(name, fresh.title, fresh.avatar, fresh.followers, emptyList()))
                 if (fresh.secUid == null) return@runCatching "hidden"
-                var page = Profiles.fetchClips(this, fresh, 0)
+                var page = Profiles.fetchClips(this, fresh, 0, true)
                 var added = profiles.saveClips(page.items)
                 if (old == null || old.cursor == 0L) profiles.progress(name, page.cursor, !page.more)
                 else {
                     // Nouveautés : on continue tant que toute la page est nouvelle (5 pages au plus).
                     var pages = 1
                     while (page.items.isNotEmpty() && added.size == page.items.size && page.more && pages++ < 5) {
-                        page = Profiles.fetchClips(this, fresh, page.cursor)
+                        page = Profiles.fetchClips(this, fresh, page.cursor, true)
                         added = profiles.saveClips(page.items)
                     }
                 }
@@ -249,7 +251,7 @@ class ProfileActivity : Activity() {
                 var tries = 0
                 // Une semaine sans vidéo renvoie une page vide : on recule encore un peu.
                 do {
-                    page = Profiles.fetchClips(this, a, cursor)
+                    page = Profiles.fetchClips(this, a, cursor, true)
                     profiles.saveClips(page.items)
                     cursor = page.cursor
                 } while (page.items.isEmpty() && page.more && ++tries < 6)
