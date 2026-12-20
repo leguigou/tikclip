@@ -29,8 +29,8 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64") }
         minSdk = 30
         targetSdk = 35
-        versionCode = 19
-        versionName = "0.16.1"
+        versionCode = 20
+        versionName = "0.17.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

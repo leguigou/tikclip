@@ -874,8 +874,8 @@ class DirectActivity : Activity() {
                     // Recommandations du compte ; repli sur le fil public si TikTok n’envoie rien.
                     val host=window.decorView.findViewById<ViewGroup>(android.R.id.content)
                     val fy=forYou ?: ForYou(this,host).also{forYou=it}
-                    // Une fois sur deux, des vidéos proches de tes goûts sont glissées dans « Pour toi ».
-                    val mix=if(settings.mixTastes && mixCount++%2==0) discovery.submit<List<String>>{ runCatching{mixLinks(host)}.getOrDefault(emptyList()) } else null
+                    // Une fois sur trois, des vidéos proches de tes goûts sont glissées dans « Pour toi » (sauf pause TikTok).
+                    val mix=if(settings.mixTastes && mixCount++%3==0 && Gate.open()) discovery.submit<List<String>>{ runCatching{mixLinks(host)}.getOrDefault(emptyList()) } else null
                     val main=fy.take(15,15000)
                     val extra=runCatching{mix?.get(20,java.util.concurrent.TimeUnit.SECONDS)}.getOrNull().orEmpty()
                     val merged=ArrayList<String>()
@@ -939,7 +939,7 @@ class DirectActivity : Activity() {
                 var next=unseen()
                 var account=profiles.account(name)
                 if(next.isEmpty() && account?.secUid==null){
-                    val read=Profiles.fetchAccount(this,name)
+                    val read=Profiles.fetchAccount(this,name,true)
                     profiles.saveAccount(if(read.secUid==null && account?.secUid!=null) read.copy(secUid=account.secUid) else read)
                     account=profiles.account(name)
                 }
@@ -948,7 +948,7 @@ class DirectActivity : Activity() {
                     var page:ClipPage
                     var tries=0
                     do {
-                        page=Profiles.fetchClips(this,account,cursor)
+                        page=Profiles.fetchClips(this,account,cursor,true)
                         profiles.saveClips(page.items)
                         cursor=page.cursor
                         next=unseen()

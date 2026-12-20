@@ -9,13 +9,35 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Bibliothèque « Mes comptes » : les vidéos de toutes les chaînes suivies, enregistrées dans profiles.db.
  * La grille et le fil Mes comptes s’affichent depuis la base, puis on ne demande à TikTok que les nouveautés
- * (une chaîne n’est relue qu’au bout de [FRESH_MS]) et, en descendant, les pages plus anciennes.
+ * et, en descendant, les pages plus anciennes.
+ *
+ * Pour ne pas se faire bloquer par TikTok : une chaîne active (vidéo de moins de 2 jours) est relue au plus toutes
+ * les 30 min, une chaîne calme toutes les 3 h, une chaîne endormie (plus de 14 jours) toutes les 12 h ; au plus
+ * [BATCH] chaînes par mise à jour, les plus anciennement relues d’abord ; la fiche du compte (nom, photo, compteurs)
+ * n’est relue qu’une fois par jour ; toutes les requêtes passent par [Gate].
  */
 internal class Library(context:Context, private val channels:Channels) {
     private val app = context.applicationContext
     private val profiles = Profiles(app)
     private val main = Handler(Looper.getMainLooper())
     private val running = AtomicInteger(0)
+    /** Heure de la dernière lecture des vidéos de chaque chaîne (ms). */
+    private val checks = app.getSharedPreferences("library-checks", Context.MODE_PRIVATE)
+
+    /** Délai avant de relire une chaîne, selon la date de sa dernière vidéo (±15 % pour éviter un rythme régulier). */
+    private fun freshness(name:String):Long {
+        val newest = profiles.clips(name).maxOfOrNull { date(it) } ?: 0L
+        val age = System.currentTimeMillis() / 1000 - newest
+        val base = when {
+            newest == 0L -> FRESH_MS
+            age < 2 * 86_400 -> FRESH_MS
+            age < 14 * 86_400 -> 3 * 3_600_000L
+            else -> 12 * 3_600_000L
+        }
+        return base + (base * ((name.hashCode() and 0xff) / 255.0 * .3 - .15)).toLong()
+    }
+
+    private fun due(name:String) = System.currentTimeMillis() - checks.getLong(name, 0) >= freshness(name)
 
     /** Mise à jour en cours (nouveautés ou pages anciennes). */
     val busy get() = running.get() > 0
@@ -31,8 +53,10 @@ internal class Library(context:Context, private val channels:Channels) {
 
     /** Nouveautés de chaque chaîne suivie, deux à la fois. [changed] est appelé sur le fil principal à chaque arrivée. */
     fun refresh(force:Boolean = false, changed:() -> Unit) {
-        val names = channels.names()
-        if (names.isEmpty()) { main.post(changed); return }
+        // Les chaînes à relire, les plus anciennement relues d’abord, [BATCH] au plus ; rien si TikTok nous a mis en pause.
+        val names = if (!Gate.open()) emptyList() else channels.names().filter { force || due(it) }
+            .sortedBy { checks.getLong(it, 0) }.take(BATCH)
+        if (names.isEmpty() || running.get() > 0) { main.post(changed); return }
         val left = AtomicInteger(names.size)
         running.incrementAndGet()
         for (name in names) pool.execute {
@@ -46,10 +70,15 @@ internal class Library(context:Context, private val channels:Channels) {
     /** Lit la première page d’une chaîne si elle n’a pas été relue récemment. Renvoie le nombre de nouvelles vidéos. */
     private fun latest(name:String, force:Boolean):Int {
         var account = profiles.account(name)
-        if (!force && account != null && System.currentTimeMillis() - account.updated < FRESH_MS) return 0
-        val read = Profiles.fetchAccount(app, name)
-        profiles.saveAccount(if (read.secUid == null && account?.secUid != null) read.copy(secUid = account.secUid) else read)
-        account = profiles.account(name) ?: return 0
+        if (!force && !due(name)) return 0
+        checks.edit().putLong(name, System.currentTimeMillis()).apply()
+        // Fiche du compte relue au plus une fois par jour (ou si son identifiant manque).
+        if (account?.secUid == null || System.currentTimeMillis() - account.updated > ACCOUNT_MS) {
+            val read = Profiles.fetchAccount(app, name)
+            profiles.saveAccount(if (read.secUid == null && account?.secUid != null) read.copy(secUid = account.secUid) else read)
+            account = profiles.account(name) ?: return 0
+        }
+        account ?: return 0
         if (account.secUid == null) return fromEmbed(name)
         var page = Profiles.fetchClips(app, account, 0)
         var added = profiles.saveClips(page.items)
@@ -70,7 +99,7 @@ internal class Library(context:Context, private val channels:Channels) {
 
     /** Chaîne que TikTok ne détaille pas (sans secUid) : vidéos de sa page publique, sans pagination. */
     private fun fromEmbed(name:String):Int {
-        val links = runCatching { PublicFeed.fetch(name) }.getOrDefault(emptyList())
+        val links = runCatching { PublicFeed.fetch(name, false) }.getOrDefault(emptyList())
         val clips = links.mapNotNull { url ->
             val id = url.substringAfterLast('/')
             val meta = Covers.get(id)
@@ -110,7 +139,10 @@ internal class Library(context:Context, private val channels:Channels) {
     }
 
     companion object {
-        const val FRESH_MS = 20 * 60_000L
+        const val FRESH_MS = 30 * 60_000L
+        private const val ACCOUNT_MS = 24 * 3_600_000L
+        /** Chaînes relues au plus par mise à jour (environ 1 min de requêtes espacées). */
+        const val BATCH = 20
         private val pool = Executors.newFixedThreadPool(2)
     }
 }

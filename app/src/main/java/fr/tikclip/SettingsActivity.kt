@@ -319,7 +319,7 @@ class SettingsActivity : Activity() {
         val seeds = mixer.seeds().size
         val top = mixer.tagCounts().entries.sortedByDescending { it.value }.take(8).map { it.key }
         card(Glyph.SPARK, "Recommandations", "Avec ton compte TikTok connecté.") { box ->
-            box.addView(switch("Mélanger mes goûts à Pour toi", "Une fois sur deux, des vidéos similaires à celles que tu aimes ou regardes jusqu’au bout, ou de tes hashtags préférés.",
+            box.addView(switch("Mélanger mes goûts à Pour toi", "Une fois sur trois, des vidéos similaires à celles que tu aimes ou regardes jusqu’au bout, ou de tes hashtags préférés.",
                 settings.mixTastes) { settings.mixTastes = it })
             box.addView(kit.label("Touche un #hashtag sous une vidéo pour voir ses vidéos. Menu ⋯ › Vidéos similaires pour des vidéos proches de celle en cours.",
                 13, kit.muted).apply { setPadding(0, kit.dp(8), 0, kit.dp(4)) })
@@ -341,6 +341,16 @@ class SettingsActivity : Activity() {
 
     private fun stats() {
         statistics()
+        // Régulation des requêtes vers TikTok (anti-blocage).
+        card(Glyph.REFRESH, "Requêtes vers TikTok", "Espacées et limitées pour ne pas être bloqué.") { box ->
+            val gate = fr.tikclip.direct.Gate
+            val pause = gate.pauseMinutes()
+            box.addView(kit.label("${gate.lastHour()} requête${if (gate.lastHour() > 1) "s" else ""} d’arrière-plan la dernière heure, sur ${gate.HOURLY} au plus." +
+                if (pause > 0) "\nTikTok a refusé plusieurs requêtes : pause de l’arrière-plan encore $pause min." else "", 14, kit.ink)
+                .apply { setPadding(0, kit.dp(2), 0, kit.dp(4)) })
+            box.addView(kit.label("Une requête toutes les 1,5 à 2,5 s au plus ; comptes relus selon leur activité (30 min à 12 h) ; " +
+                "photos de profil gardées 7 jours ; pause automatique de 10 min à 2 h si TikTok limite.", 13, kit.muted))
+        }
         card(Glyph.HISTORY, "Mesures", "Temps de chargement et de lecture, gardés sur ce téléphone (${log.length() / 1024} Ko).") { box ->
             box.addView(link(Glyph.UPLOAD, "Exporter en CSV") {
                 if (!log.exists()) { toast("Aucune mesure pour l’instant"); return@link }
