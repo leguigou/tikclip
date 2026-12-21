@@ -54,6 +54,10 @@ class DirectActivity : Activity() {
     /** Roue de chargement au centre : recherche du fil, résolution du lien, attente de la première image. */
     private lateinit var spinner:android.widget.ProgressBar
     private var failed=false
+    /** Début de l’attente de la vidéo : la roue n’apparaît qu’après [SPINNER_DELAY_MS], pas lors d’un enchaînement rapide. */
+    private var waitSince=0L
+    /** Miniature de la vidéo affichée pendant son chargement, à la place d’un écran noir. */
+    private lateinit var poster:ImageView
     /** Ligne technique (résolution, temps de chargement) seulement si le réglage est activé. */
     private fun tech(text:String){ status.text=if(settings.techInfo) text else "" }
     /** Liste noire : profils masqués avec le pouce vers le bas. */
@@ -111,7 +115,7 @@ class DirectActivity : Activity() {
         override fun run(){
             val p=player
             timeline.update(if(p!=null && ready) p.currentPosition/1000.0 else 0.0, if(p!=null && ready && p.duration>0) p.duration/1000.0 else 0.0)
-            val wait=!ready && !failed && (loading || clips.isNotEmpty())
+            val wait=!ready && !failed && (loading || clips.isNotEmpty()) && SystemClock.elapsedRealtime()-waitSince>SPINNER_DELAY_MS
             if((spinner.visibility==View.VISIBLE)!=wait) spinner.visibility=if(wait) View.VISIBLE else View.GONE
             // Vidéo regardée jusqu’au bout (ou presque) : elle nourrit le mélange de « Pour toi ».
             if(p!=null && ready && p.duration>3000 && p.currentPosition>=p.duration*85/100 && currentId.isNotEmpty() && completedId!=currentId){
@@ -139,6 +143,10 @@ class DirectActivity : Activity() {
         private val resolver = Executors.newSingleThreadExecutor()
         private val output = Executors.newSingleThreadExecutor()
         private val cleanup = Executors.newSingleThreadExecutor()
+        /** Téléchargement d’avance de la vidéo suivante (séparé de la résolution des liens). */
+        private val prefetcher = Executors.newSingleThreadExecutor()
+        private val posters = Executors.newFixedThreadPool(2)
+        private const val SPINNER_DELAY_MS = 900L
     }
 
     private fun dp(value:Int) = (value*resources.displayMetrics.density).roundToInt()
@@ -360,6 +368,8 @@ class DirectActivity : Activity() {
         val root=FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         viewport=FrameLayout(this).apply{setBackgroundColor(Color.BLACK)}
         texture=TextureView(this)
+        poster=ImageView(this).apply { scaleType=ImageView.ScaleType.FIT_CENTER; importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+        viewport.addView(poster,FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
         viewport.addView(texture,FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
         viewport.addOnLayoutChangeListener { _,l,t,r,b,ol,ot,or,ob ->
             if(r-l!=or-ol || b-t!=ob-ot) fit()
@@ -1079,6 +1089,7 @@ class DirectActivity : Activity() {
         if(!settings.preload)return
         val next=clips.getOrNull(index+1)?:return
         val token=generation
+        val current=session
         resolver.execute {
             if(token!=generation || warm?.first==next)return@execute
             warm?.second?.release()
@@ -1087,8 +1098,42 @@ class DirectActivity : Activity() {
             if(runCatching{clip.resolve(next)}.getOrNull()=="ok" && token==generation){
                 warm=next to clip
                 clip.text().takeIf{it.isNotBlank()}?.let { Covers.put(Links.id(next).orEmpty(),null,it,null) }
+                // Vidéo suivante téléchargée d’avance en mémoire : elle démarre sans attente au balayage.
+                prefetcher.execute {
+                    // D’abord la vidéo en cours (jusqu’à 4 s) : le téléchargement d’avance ne lui prend pas le débit.
+                    var waited=0
+                    while(waited<4000 && current!=null && current.cached()==null && token==generation){ Thread.sleep(200); waited+=200 }
+                    if(token==generation) runCatching { clip.prefetch() }
+                }
+                Links.id(next)?.let { id -> posters.execute { runCatching { posterBitmap(id) } } }
             }
             else clip.release()
+        }
+    }
+
+    /** Miniature de la vidéo [id] (fichier en cache, sinon téléchargée et gardée), ou null. Hors du fil principal. */
+    private fun posterBitmap(id:String):android.graphics.Bitmap?{
+        val file=File(File(cacheDir,"covers").apply{mkdirs()},"$id.jpg")
+        if(file.isFile) return runCatching{android.graphics.BitmapFactory.decodeFile(file.path)}.getOrNull()
+        val cover=Covers.get(id)?.cover ?: profiles.clip(id)?.cover ?: return null
+        val conn=java.net.URL(cover).openConnection() as java.net.HttpURLConnection
+        return try {
+            conn.connectTimeout=4000; conn.readTimeout=6000
+            val raw=conn.inputStream.use{ android.graphics.BitmapFactory.decodeStream(it) } ?: return null
+            val w=360
+            val scaled=android.graphics.Bitmap.createScaledBitmap(raw,w,(w*raw.height/raw.width.toFloat()).roundToInt().coerceAtLeast(1),true)
+            file.outputStream().use{ scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG,82,it) }
+            scaled
+        } finally { conn.disconnect() }
+    }
+
+    /** Affiche la miniature pendant le chargement (au lieu d’un écran noir) dès qu’elle est disponible. */
+    private fun showPoster(id:String){
+        poster.setImageDrawable(null)
+        if(id.isEmpty())return
+        posters.execute {
+            val bitmap=runCatching{posterBitmap(id)}.getOrNull()?:return@execute
+            runOnUiThread { if(currentId==id && !ready) poster.setImageBitmap(bitmap) }
         }
     }
 
@@ -1114,6 +1159,7 @@ class DirectActivity : Activity() {
         index=i
         advance=false
         failed=false
+        waitSince=SystemClock.elapsedRealtime()
         label()
         if(clips.isEmpty()){
             buttons.visibility=View.INVISIBLE
@@ -1130,6 +1176,7 @@ class DirectActivity : Activity() {
         val token=generation
         started=SystemClock.elapsedRealtime()
         currentId=Links.id(url).orEmpty()
+        showPoster(currentId)
         firstMs=-1;resolveMs=-1;width=0;height=0
         texture.alpha=0f
         tech("Résolution du lien TikTok…")
@@ -1143,6 +1190,7 @@ class DirectActivity : Activity() {
                 warm=null
                 if(cached?.first==url){
                     clip=cached.second
+                    cached.second.claimed=true
                     "ok"
                 } else {
                     cached?.second?.release()
@@ -1197,6 +1245,7 @@ class DirectActivity : Activity() {
                 ready=true
                 history.mark(currentId)
                 texture.alpha=1f
+                poster.setImageDrawable(null)
                 buttons.visibility=View.VISIBLE
                 tech("${width} × $height   ·   Première image $firstMs ms")
                 record("frame")

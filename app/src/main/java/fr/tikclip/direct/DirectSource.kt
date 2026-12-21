@@ -59,6 +59,27 @@ internal class ClipSession(context: Context) {
             }
     }
 
+    /** La session est passée au lecteur : le préchargement s’arrête sans toucher au flux. */
+    @Volatile var claimed = false
+
+    /**
+     * Télécharge d’avance toute la vidéo suivante en mémoire (12 Mo au plus) : elle démarre alors instantanément.
+     * S’arrête dès que le lecteur prend la session ([claimed]).
+     */
+    fun prefetch() {
+        val size = synchronized(this) { if (claimed || released) return; runCatching { open(0) }.getOrDefault(-1L) }
+        if (size <= 0 || size > 12L * 1024 * 1024) { synchronized(this) { if (!claimed) closeStream() }; return }
+        var position = 0L
+        while (true) {
+            val block = synchronized(this) {
+                if (claimed || released || cached() != null) null else runCatching { read(position, 65536) }.getOrNull()
+            } ?: break
+            if (block.isEmpty()) break
+            position += block.size
+        }
+        synchronized(this) { if (!claimed && !released) closeStream() }
+    }
+
     @Synchronized fun closeStream() {
         if (!released) clip.callAttr("close")
     }
