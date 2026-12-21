@@ -45,6 +45,10 @@ class DirectActivity : Activity() {
     /** Goûts (j’aime, vidéos vues jusqu’au bout, hashtags) mélangés à « Pour toi ». */
     private val mixer by lazy { Mixer(this) }
     private var mixCount=0
+    /** Recommandations déjà reçues, en base : le fil « Pour toi » démarre tout de suite avec celles pas encore vues. */
+    private val reserve by lazy { Reserve(this) }
+    /** Recherche de nouvelles recommandations en cours (page TikTok cachée), en parallèle de la lecture. */
+    private var harvesting=false
     private var completedId=""
     private lateinit var caption:TextView
     /** Roue de chargement au centre : recherche du fil, résolution du lien, attente de la première image. */
@@ -277,6 +281,8 @@ class DirectActivity : Activity() {
             contentDescription="Profil de @$name"
             isFocusable=true
             setOnClickListener { openProfile(name) }
+            // Appui long : la photo en grand, à enregistrer.
+            setOnLongClickListener { AvatarViewer.show(this@DirectActivity,kit,name,channels.all().firstOrNull{it.name==name}?.avatar ?: profiles.account(name)?.avatar); true }
         }
         val known=channels.all().firstOrNull{it.name==name}
         fun paint(url:String?){
@@ -777,7 +783,7 @@ class DirectActivity : Activity() {
                 val seen=clips.mapNotNull { Links.id(it) }.toMutableSet()
                 if(settings.hideSeen) seen.addAll(history.ids())
                 val old=clips.size
-                links.forEach { if(allowed(it) && seen.add(it.substringAfterLast('/'))) clips.add(it) }
+                clips.addAll(diversified(links.filter { allowed(it) && seen.add(it.substringAfterLast('/')) }))
                 if(old==clips.size){
                     if(links.isNotEmpty() && ++failures<4){ more(); return@runOnUiThread }
                     advance=false
@@ -879,6 +885,7 @@ class DirectActivity : Activity() {
         channel?.let { moreFromProfile(it); return }
         topic?.let { moreFromTopic(it); return }
         if(personal && !liked){ moreFromLibrary(); return }
+        if(!personal && !liked && connected()){ moreForYou(); return }
         if(sources.isEmpty())return
         loading=true
         val id=feedId
@@ -916,12 +923,14 @@ class DirectActivity : Activity() {
                 }
                 val seen=clips.mapNotNull { Links.id(it) }.toMutableSet()
                 if(hideSeen()) seen.addAll(history.ids())
+                val picked=ArrayList<String>()
                 for(row in 0 until pages.maxOf{it.size}){
                     for(list in pages){
                         val url=list.getOrNull(row)?:continue
-                        if(allowed(url) && seen.add(url.substringAfterLast('/')))clips.add(url)
+                        if(allowed(url) && seen.add(url.substringAfterLast('/')))picked.add(url)
                     }
                 }
+                clips.addAll(if(personal) picked else diversified(picked))
                 val missing=batch.filter { results.getValue(it).isEmpty() }
                 if(personal && missing.isNotEmpty()) toast("Aucune vidéo accessible · "+missing.joinToString { "@$it" })
                 if(old==clips.size){
@@ -935,6 +944,79 @@ class DirectActivity : Activity() {
                     failures=0
                     label()
                     if(old==0 || advance)open(old) else if(ready)preload()
+                }
+            }
+        }
+    }
+
+    /** Pas plus de 2 vidéos d’affilée du même profil, en tenant compte de la fin du fil. */
+    private fun diversified(urls:List<String>)=Reserve.diversify(clips.drop(index).ifEmpty{clips.takeLast(2)}.takeLast(2),urls,::author)
+
+    /** Ajoute des vidéos au fil (filtrées : profils masqués, déjà vues, déjà présentes), variées, puis lit ou prépare. */
+    private fun appendClips(urls:List<String>):Int{
+        val seen=clips.mapNotNull { Links.id(it) }.toMutableSet()
+        if(hideSeen()) seen.addAll(history.ids())
+        val fresh=diversified(urls.filter { allowed(it) && Links.id(it)?.let(seen::add)==true })
+        if(fresh.isEmpty())return 0
+        val old=clips.size
+        clips.addAll(fresh)
+        label()
+        if(old==0 || advance)open(old) else if(ready)preload()
+        return fresh.size
+    }
+
+    /**
+     * « Pour toi » rapide : d’abord les recommandations déjà en base et pas encore vues (complétées au besoin par
+     * des vidéos non vues de tes comptes), aussitôt lues ; pendant ce temps la page TikTok cachée cherche les
+     * nouvelles en arrière-plan, qui rejoignent la base et la suite du fil.
+     */
+    private fun moreForYou(){
+        loading=true
+        val id=feedId
+        discovery.execute {
+            val skip=HashSet<String>().apply { clips.mapNotNullTo(this){ Links.id(it) }; if(hideSeen()) addAll(history.ids()) }
+            val stored=runCatching{ reserve.take(12,skip,blocked.names()) }.getOrDefault(emptyList())
+            // Réserve presque vide (premier lancement) : quelques vidéos non vues de tes comptes pour démarrer sans attendre.
+            val filler=if(stored.size>=6) emptyList() else runCatching{
+                library.clips().filter{ it.id !in skip && !blocked.isBlocked(it.author) }.take(40).shuffled().take(8-stored.size).map{it.url}
+            }.getOrDefault(emptyList())
+            val left=runCatching{ reserve.unseen(skip) }.getOrDefault(0)-stored.size
+            runOnUiThread {
+                if(id!=feedId || !active)return@runOnUiThread
+                loading=false
+                val added=appendClips(stored+filler)
+                // Réserve qui baisse : on cherche de nouvelles recommandations sans bloquer la lecture.
+                if(left<30) harvest(id)
+                if(added==0 && clips.isEmpty()) status.text="Chargement de tes recommandations…"
+            }
+        }
+    }
+
+    /** Nouvelles recommandations en arrière-plan (« Pour toi » + mélange de tes goûts), enregistrées puis ajoutées au fil. */
+    private fun harvest(id:Int){
+        if(harvesting)return
+        harvesting=true
+        val host=window.decorView.findViewById<ViewGroup>(android.R.id.content)
+        val fy=forYou ?: ForYou(this,host).also{forYou=it}
+        discovery.execute {
+            // Une fois sur trois, des vidéos proches de tes goûts (sauf pause TikTok).
+            val mix=if(settings.mixTastes && mixCount++%3==0 && Gate.open()) discovery.submit<List<String>>{ runCatching{mixLinks(host)}.getOrDefault(emptyList()) } else null
+            val main=runCatching{ fy.take(20,15000) }.getOrDefault(emptyList())
+            val extra=runCatching{mix?.get(20,java.util.concurrent.TimeUnit.SECONDS)}.getOrNull().orEmpty()
+            val merged=ArrayList<String>()
+            val rest=extra.iterator()
+            main.forEachIndexed { i,url -> merged+=url; if(i%2==1 && rest.hasNext()) merged+=rest.next() }
+            rest.forEach { merged+=it }
+            runCatching{ reserve.add(merged) }
+            val fallback=if(merged.isEmpty()) runCatching{ PublicFeed.fetch("") }.getOrDefault(emptyList()) else emptyList()
+            runOnUiThread {
+                harvesting=false
+                if(id!=feedId || !active)return@runOnUiThread
+                val need=clips.isEmpty() || clips.size-index<=8 || advance
+                val added=if(need) appendClips(merged+fallback) else 0
+                if(added==0 && clips.isEmpty()){
+                    advance=false
+                    status.text=(if(hideSeen())"Tu as déjà vu toutes les vidéos disponibles" else "Aucune vidéo accessible")+" · Toucher pour réessayer"
                 }
             }
         }
