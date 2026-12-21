@@ -277,7 +277,7 @@ class ProfileActivity : Activity() {
         footer.removeAllViews()
         val a = account
         when {
-            fetching -> footer.addView(android.widget.ProgressBar(this).apply { isIndeterminate = true },
+            fetching -> footer.addView(fr.tikclip.ui.DotsLoader(this),
                 LinearLayout.LayoutParams(kit.dp(32), kit.dp(32)))
             failed == "hidden" -> {
                 footer.addView(kit.label(if (TikTokAccount.connected(this))

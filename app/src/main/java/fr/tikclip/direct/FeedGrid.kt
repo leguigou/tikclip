@@ -142,7 +142,7 @@ internal class FeedGrid(
         footer.removeAllViews()
         if (list.isEmpty() && !loading()) footer.addView(kit.label("Aucune vidéo pour l’instant. Suis des comptes avec la loupe : leurs vidéos arriveront ici.",
             14, kit.muted).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
-        if (loading()) footer.addView(ProgressBar(activity).apply { isIndeterminate = true },
+        if (loading()) footer.addView(fr.tikclip.ui.DotsLoader(activity),
             FrameLayout.LayoutParams(kit.dp(32), kit.dp(32), Gravity.CENTER))
         // Pas assez de vidéos pour remplir l’écran : on demande la suite tout de suite.
         scroll.post { if (panel != null && grid.height < scroll.height + kit.dp(400)) next() }

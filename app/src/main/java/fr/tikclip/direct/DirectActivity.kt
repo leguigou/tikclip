@@ -55,7 +55,7 @@ class DirectActivity : Activity() {
     private var completedId=""
     private lateinit var caption:TextView
     /** Roue de chargement au centre : recherche du fil, résolution du lien, attente de la première image. */
-    private lateinit var spinner:android.widget.ProgressBar
+    private lateinit var spinner:View
     private var failed=false
     /** Début de l’attente de la vidéo : la roue n’apparaît qu’après [SPINNER_DELAY_MS], pas lors d’un enchaînement rapide. */
     private var waitSince=0L
@@ -404,14 +404,8 @@ class DirectActivity : Activity() {
             setOnClickListener { toggle() }
         }
         root.addView(pauseBadge,FrameLayout.LayoutParams(dp(76),dp(76),Gravity.CENTER))
-        spinner=android.widget.ProgressBar(this).apply {
-            isIndeterminate=true
-            indeterminateTintList=android.content.res.ColorStateList.valueOf(white)
-            background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(0x55000000)}
-            setPadding(dp(12),dp(12),dp(12),dp(12))
-            contentDescription="Chargement"
-            visibility=View.GONE
-        }
+        // Chargement façon TikTok : deux boules rose et turquoise qui tournent l’une autour de l’autre.
+        spinner=fr.tikclip.ui.DotsLoader(this).apply { visibility=View.GONE }
         root.addView(spinner,FrameLayout.LayoutParams(dp(64),dp(64),Gravity.CENTER))
         val chrome=FrameLayout(this).apply {
             setOnApplyWindowInsetsListener { v,i ->

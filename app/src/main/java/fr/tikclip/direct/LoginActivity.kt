@@ -66,7 +66,7 @@ class LoginActivity : Activity() {
             }
         }
         frame.addView(web, FrameLayout.LayoutParams(-1, -1))
-        progress = ProgressBar(this).apply { isIndeterminate = true }
+        progress = fr.tikclip.ui.DotsLoader(this)
         frame.addView(progress, FrameLayout.LayoutParams(kit.dp(40), kit.dp(40), Gravity.CENTER))
         root.addView(kit.label("Connecte-toi avec ton e-mail, ton téléphone ou ton pseudo. La connexion Google ou Apple ne fonctionne pas dans cette page. TikClip ne voit pas ton mot de passe.",
             12, kit.muted).apply { setPadding(kit.dp(16), kit.dp(8), kit.dp(16), kit.dp(8)); setBackgroundColor(kit.surface) }, index + 1)
@@ -74,7 +74,7 @@ class LoginActivity : Activity() {
         web.postDelayed(watch, 1000)
     }
 
-    private lateinit var progress: ProgressBar
+    private lateinit var progress: View
 
     private fun check() {
         if (done) return
