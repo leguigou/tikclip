@@ -45,7 +45,7 @@ internal object AvatarViewer {
         }
         val image = ImageView(activity).apply { scaleType = ImageView.ScaleType.CENTER_CROP; contentDescription = "Photo de profil de @$name" }
         frame.addView(image, FrameLayout.LayoutParams(-1, -1))
-        val spinner = ProgressBar(activity).apply { indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE) }
+        val spinner = fr.tikclip.ui.DotsLoader(activity)
         frame.addView(spinner, FrameLayout.LayoutParams(kit.dp(44), kit.dp(44), Gravity.CENTER))
         column.addView(frame, LinearLayout.LayoutParams(size, size))
         column.addView(kit.label("@$name", 18, Color.WHITE, true).apply { gravity = Gravity.CENTER; setPadding(0, kit.dp(16), 0, kit.dp(20)) })

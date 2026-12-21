@@ -42,6 +42,9 @@ class DirectActivity : Activity() {
     /** Fil d’un hashtag (« #nom ») ou des vidéos similaires à une vidéo (« ~lien »), lu par une page TikTok cachée. */
     private var topic:String?=null
     private var topicFeed:ForYou?=null
+    /** Profils similaires (« &lien ») : vidéo de départ actuelle, relancée sur un profil découvert quand la liste s’épuise. */
+    private var profileSeed:String?=null
+    private var reseeds=0
     /** Goûts (j’aime, vidéos vues jusqu’au bout, hashtags) mélangés à « Pour toi ». */
     private val mixer by lazy { Mixer(this) }
     private var mixCount=0
@@ -52,7 +55,7 @@ class DirectActivity : Activity() {
     private var completedId=""
     private lateinit var caption:TextView
     /** Roue de chargement au centre : recherche du fil, résolution du lien, attente de la première image. */
-    private lateinit var spinner:android.widget.ProgressBar
+    private lateinit var spinner:View
     private var failed=false
     /** Début de l’attente de la vidéo : la roue n’apparaît qu’après [SPINNER_DELAY_MS], pas lors d’un enchaînement rapide. */
     private var waitSince=0L
@@ -107,6 +110,9 @@ class DirectActivity : Activity() {
     private lateinit var avatarHolder: FrameLayout
     private lateinit var frameBar: LinearLayout
     private lateinit var pngButton: View
+    private lateinit var saveRing: fr.tikclip.ui.ProgressRing
+    /** Vidéos en cours d’enregistrement (identifiant → avancement en %, -1 si inconnu). */
+    private val saving = java.util.concurrent.ConcurrentHashMap<String,Int>()
     private var framer: FrameStepper? = null
     private lateinit var timeline: ScrubBar
     private var resumeAfterScrub = false
@@ -146,6 +152,8 @@ class DirectActivity : Activity() {
         /** Téléchargement d’avance de la vidéo suivante (séparé de la résolution des liens). */
         private val prefetcher = Executors.newSingleThreadExecutor()
         private val posters = Executors.newFixedThreadPool(2)
+        /** Enregistrement des vidéos (une à la fois, sans gêner la lecture). */
+        private val downloads = Executors.newSingleThreadExecutor()
         private const val SPINNER_DELAY_MS = 900L
     }
 
@@ -155,7 +163,7 @@ class DirectActivity : Activity() {
 
     private val white = Color.WHITE
     private fun author(url:String) = url.substringAfter("/@","").substringBefore("/")
-    private fun feedLabel() = if(liked) "Mes j’aime" else channel?.let { "@$it" } ?: topic?.let { if(it.startsWith("#")) it else if(it.startsWith("?")) "« ${it.drop(1)} »" else "Vidéos similaires" } ?: if(personal) "Mes comptes" else if(connected()) "Pour toi" else "Découvrir"
+    private fun feedLabel() = if(liked) "Mes j’aime" else channel?.let { "@$it" } ?: topic?.let { if(it.startsWith("#")) it else if(it.startsWith("?")) "« ${it.drop(1)} »" else if(it.startsWith("&")) "Profils similaires" else "Vidéos similaires" } ?: if(personal) "Mes comptes" else if(connected()) "Pour toi" else "Découvrir"
 
     /** Texte posé sur la vidéo : blanc avec une ombre douce pour rester lisible sur une image claire. */
     private fun overlayText(size:Int,bold:Boolean=false) = kit.label("",size,white,bold).apply {
@@ -275,8 +283,18 @@ class DirectActivity : Activity() {
      * Photo du créateur dans la colonne de droite avec la pastille « + » dessous tant que le compte n’est pas suivi,
      * comme les Shorts de DigTube. Toucher la photo ouvre les vidéos du compte.
      */
+    /** Profils similaires : un compte que l’on vient de suivre disparaît de la suite du fil. */
+    private fun dropFollowed(){
+        if(topic?.startsWith("&")!=true || clips.size<=index+1)return
+        val before=clips.size
+        val ahead=clips.subList(index+1,clips.size)
+        ahead.removeAll{ channels.isFollowed(author(it)) }
+        if(clips.size!=before){ discardWarm(); label(); preload() }
+    }
+
     private fun followState(){
         if(!::avatarHolder.isInitialized)return
+        dropFollowed()
         avatarHolder.removeAllViews()
         val name=clips.getOrNull(index)?.let(::author).orEmpty()
         avatarHolder.visibility=if(name.isEmpty())View.INVISIBLE else View.VISIBLE
@@ -386,14 +404,8 @@ class DirectActivity : Activity() {
             setOnClickListener { toggle() }
         }
         root.addView(pauseBadge,FrameLayout.LayoutParams(dp(76),dp(76),Gravity.CENTER))
-        spinner=android.widget.ProgressBar(this).apply {
-            isIndeterminate=true
-            indeterminateTintList=android.content.res.ColorStateList.valueOf(white)
-            background=GradientDrawable().apply{shape=GradientDrawable.OVAL;setColor(0x55000000)}
-            setPadding(dp(12),dp(12),dp(12),dp(12))
-            contentDescription="Chargement"
-            visibility=View.GONE
-        }
+        // Chargement façon TikTok : deux boules rose et turquoise qui tournent l’une autour de l’autre.
+        spinner=fr.tikclip.ui.DotsLoader(this).apply { visibility=View.GONE }
         root.addView(spinner,FrameLayout.LayoutParams(dp(64),dp(64),Gravity.CENTER))
         val chrome=FrameLayout(this).apply {
             setOnApplyWindowInsetsListener { v,i ->
@@ -429,6 +441,10 @@ class DirectActivity : Activity() {
         // Pouce vers le bas : masque le profil (seulement pour un compte que l’on ne suit pas).
         dislike=buttons.railAction(Glyph.DISLIKE,"Pas intéressé","Pas intéressé : masquer ce profil"){blockCurrent()}
         pngButton=buttons.railAction(Glyph.CAMERA,"PNG","Enregistrer l’image en PNG"){capture(pngButton)}.first
+        // Télécharger : la vidéo en MP4 dans la galerie (Movies/TikClip), avec un anneau d’avancement.
+        val saveButton=buttons.railAction(Glyph.DOWNLOAD,"Télécharger","Télécharger la vidéo"){saveVideo()}.first
+        saveRing=fr.tikclip.ui.ProgressRing(this,kit.accentEnd).apply { visibility=View.GONE }
+        saveButton.addView(saveRing,FrameLayout.LayoutParams(-1,-1))
         chrome.addView(buttons,FrameLayout.LayoutParams(dp(72),-2,Gravity.END or Gravity.BOTTOM).apply{bottomMargin=dp(60)})
         val info=kit.column().apply { setPadding(dp(16),0,0,dp(20)) }
         number=overlayText(16,true).apply {
@@ -772,6 +788,8 @@ class DirectActivity : Activity() {
 
     private fun leaveTopic(){
         topic=null
+        profileSeed=null
+        reseeds=0
         topicFeed?.close()
         topicFeed=null
     }
@@ -783,6 +801,7 @@ class DirectActivity : Activity() {
         val feed=topicFeed ?: when(value.first()){
             '#' -> ForYou.tag(this,host,value.drop(1))
             '?' -> ForYou.search(this,host,value.drop(1))
+            '&' -> ForYou.related(this,host,profileSeed ?: value.drop(1))
             else -> ForYou.related(this,host,value.drop(1))
         }.also{topicFeed=it}
         discovery.execute {
@@ -793,17 +812,30 @@ class DirectActivity : Activity() {
                 val seen=clips.mapNotNull { Links.id(it) }.toMutableSet()
                 if(settings.hideSeen) seen.addAll(history.ids())
                 val old=clips.size
-                clips.addAll(diversified(links.filter { allowed(it) && seen.add(it.substringAfterLast('/')) }))
+                if(value.first()=='&'){
+                    // Profils similaires : une seule vidéo par compte, jamais un compte déjà suivi.
+                    val names=clips.mapTo(HashSet()){ author(it).lowercase() }
+                    clips.addAll(links.filter { allowed(it) && !channels.isFollowed(author(it)) && author(it).isNotEmpty()
+                        && names.add(author(it).lowercase()) && seen.add(it.substringAfterLast('/')) })
+                } else clips.addAll(diversified(links.filter { allowed(it) && seen.add(it.substringAfterLast('/')) }))
+                if(old==clips.size && value.first()=='&' && clips.isNotEmpty() && reseeds<6){
+                    // Liste épuisée : on repart des vidéos similaires d’un profil découvert, pour continuer à en trouver d’autres.
+                    reseeds++
+                    profileSeed=clips.subList(maxOf(0,clips.size-8),clips.size).random()
+                    topicFeed?.close(); topicFeed=null
+                    more(); return@runOnUiThread
+                }
                 if(old==clips.size){
                     if(links.isNotEmpty() && ++failures<4){ more(); return@runOnUiThread }
                     advance=false
                     failures=0
-                    val what=when(value.first()){ '#' -> value; '?' -> "« ${value.drop(1)} »"; else -> "les vidéos similaires" }
+                    val what=when(value.first()){ '#' -> value; '?' -> "« ${value.drop(1)} »"; '&' -> "les profils similaires"; else -> "les vidéos similaires" }
                     val text=if(links.isEmpty()) "Aucune vidéo reçue pour $what"+(if(connected()) "" else " · connecte ton compte TikTok dans les paramètres")
                         else "Tu as déjà vu toutes les vidéos reçues pour $what"
                     if(clips.isEmpty()) status.text="$text · Toucher pour réessayer" else toast(text)
                 } else {
                     failures=0
+                    if(value.first()=='&') reseeds=0
                     label()
                     if(old==0 || advance)open(old) else if(ready)preload()
                 }
@@ -1177,6 +1209,7 @@ class DirectActivity : Activity() {
         started=SystemClock.elapsedRealtime()
         currentId=Links.id(url).orEmpty()
         showPoster(currentId)
+        showSaving()
         firstMs=-1;resolveMs=-1;width=0;height=0
         texture.alpha=0f
         tech("Résolution du lien TikTok…")
@@ -1353,6 +1386,49 @@ class DirectActivity : Activity() {
         }
     }
 
+    /**
+     * Télécharge la vidéo affichée en MP4 dans Movies/TikClip. Reprend la copie en mémoire si elle est complète,
+     * sinon la télécharge à part (la lecture continue). Une popin propose ensuite Voir et Partager.
+     */
+    private fun saveVideo(){
+        val url=clips.getOrNull(index)?:return
+        val id=Links.id(url)?:return
+        if(saving.containsKey(id)){ toast("Téléchargement en cours…"); return }
+        saving[id]=0
+        showSaving()
+        record("download")
+        val memory=session?.takeIf{id==currentId}?.cached()
+        val name="TikClip_${author(url).ifEmpty{"video"}}_$id.mp4"
+        var last=-2
+        downloads.execute {
+            val uri=runCatching {
+                VideoSaver.save(applicationContext,url,memory,name){ percent ->
+                    if(percent!=last){ last=percent; saving[id]=percent; runOnUiThread{ if(currentId==id) showSaving() } }
+                }
+            }.onFailure { android.util.Log.w("DirectTest","download ${it.message}") }.getOrNull()
+            val preview=if(uri!=null && settings.capturePreview) runCatching{posterBitmap(id)}.getOrNull()
+                ?.let{ android.graphics.Bitmap.createScaledBitmap(it,max(1,it.width*dp(64)/max(1,it.height)),dp(64),true) } else null
+            runOnUiThread {
+                saving.remove(id)
+                if(isDestroyed)return@runOnUiThread
+                showSaving()
+                when {
+                    uri==null -> toast("Échec du téléchargement de la vidéo")
+                    preview!=null -> kit.captureBanner(preview,uri,VideoSaver.FOLDER,bottom=88,end=84,
+                        title="Vidéo enregistrée",mime="video/mp4",what="la vidéo")
+                    else -> toast("Vidéo dans ${VideoSaver.FOLDER}")
+                }
+            }
+        }
+    }
+
+    /** Anneau du bouton Télécharger : visible seulement si la vidéo affichée est en cours d’enregistrement. */
+    private fun showSaving(){
+        val value=saving[currentId]
+        saveRing.visibility=if(value==null) View.GONE else View.VISIBLE
+        if(value!=null) saveRing.value=value
+    }
+
     private fun openSubscriptions()=startActivityForResult(Intent(this,SubscriptionsActivity::class.java),20)
     /** Profil complet du créateur (photo, compteurs, toutes ses vidéos). */
     private fun openProfile(name:String)=startActivityForResult(Intent(this,ProfileActivity::class.java)
@@ -1414,8 +1490,10 @@ class DirectActivity : Activity() {
         }
         val url=clips.getOrNull(index)
         val similar=url?.let { Triple(Glyph.SPARK,"Vidéos similaires"){ playTopic("~$it") } }
+        // Profils similaires : des comptes proches que tu ne suis pas encore, une vidéo chacun, pour en découvrir d’autres.
+        val profilesLike=url?.let { Triple(Glyph.CHANNELS,"Profils similaires"){ playTopic("&$it") } }
         val tags=Mixer.tags(url?.let{Links.id(it)}?.let{Covers.get(it)?.text}).take(2).map { tag -> Triple(Glyph.SEARCH,"Vidéos #$tag"){ playTopic("#$tag") } }
-        kit.options("TikClip · ${updates.version}",listOfNotNull(follow,similar)+tags+listOf(
+        kit.options("TikClip · ${updates.version}",listOfNotNull(follow,similar,profilesLike)+tags+listOf(
             Triple(if(muted)Glyph.SOUND else Glyph.MUTED,if(muted)"Activer le son" else "Couper le son"){muted=!muted;player?.volume=if(muted)0f else 1f},
             Triple(Glyph.GRID,"Toutes les vidéos en miniatures"){showGrid()},
             Triple(Glyph.LINK,"Ouvrir un lien TikTok"){prompt()},
