@@ -435,6 +435,9 @@ class SettingsActivity : Activity() {
                     CacheRow(Glyph.CHANNELS, 0xFF16B8A0.toInt(), "Profils et vidéos enregistrés",
                         "Ouvre la grille et les profils tout de suite ; seules les nouveautés sont redemandées à TikTok.",
                         profilesDb, "${plural(accounts, "profil")} · ${plural(clips, "vidéo")}") { fr.tikclip.direct.Profiles(this).clear() },
+                    CacheRow(Glyph.SPARK, 0xFFEC4899.toInt(), "Recommandations en réserve",
+                        "Vidéos « Pour toi » reçues et pas encore vues : le fil démarre tout de suite avec elles.",
+                        Storage.database(this, "reserve.db"), "Gardées 7 jours au plus") { fr.tikclip.direct.Reserve(this).clear() },
                     CacheRow(Glyph.EXTERNAL, 0xFF4F7DFF.toInt(), "Navigateur TikTok", "Fichiers temporaires de la connexion et de « Pour toi ». Tu restes connecté.",
                         browser, "Cache du navigateur intégré") {
                         runCatching { android.webkit.WebView(this).apply { clearCache(true); destroy() } }

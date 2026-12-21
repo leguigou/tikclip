@@ -125,6 +125,10 @@ class ProfileActivity : Activity() {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(kit.ground) }
             setPadding(kit.dp(4), kit.dp(4), kit.dp(4), kit.dp(4))
             addView(search.avatar(name, a?.avatar ?: known?.avatar, 96), FrameLayout.LayoutParams(-1, -1))
+            // Photo en grand, avec le bouton disquette pour l’enregistrer.
+            contentDescription = "Voir la photo de profil en grand"
+            isFocusable = true
+            setOnClickListener { AvatarViewer.show(this@ProfileActivity, kit, name, a?.avatar ?: known?.avatar) }
         }
         top.addView(ring, LinearLayout.LayoutParams(kit.dp(104), kit.dp(104)))
         header.addView(top, LinearLayout.LayoutParams(-1, -2).apply { topMargin = -kit.dp(52) })
