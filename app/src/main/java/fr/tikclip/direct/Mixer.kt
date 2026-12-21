@@ -38,14 +38,20 @@ internal class Mixer(context:Context) {
     }
 
     /** Prochaine source, en alternant vidéos similaires (graines récentes d’abord) et hashtags préférés. */
-    @Synchronized fun next():Source? {
-        val seeds = seeds()
+    @Synchronized fun next(blocked:Set<String> = emptySet()):Source? {
+        val seeds = seeds().filter { it.substringAfter("/@").substringBefore("/").lowercase() !in blocked }
         val top = tagCounts().entries.sortedByDescending { it.value }.take(6).map { it.key }
         if (seeds.isEmpty() && top.isEmpty()) return null
         val n = turn++
         prefs.edit().putInt("turn", turn).apply()
         val useTag = top.isNotEmpty() && (seeds.isEmpty() || n % 2 == 1)
         return if (useTag) Source.Tag(top[(n / 2) % top.size]) else Source.Related(seeds[(n / 2) % minOf(seeds.size, 8)])
+    }
+
+    /** Profil masqué : ses vidéos ne servent plus de référence. */
+    @Synchronized fun forget(author:String) {
+        val kept = seeds().filter { !it.substringAfter("/@").substringBefore("/").equals(author, true) }
+        prefs.edit().putString("seeds", kept.joinToString("\n")).apply()
     }
 
     @Synchronized fun clear() = prefs.edit().clear().apply()
