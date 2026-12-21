@@ -375,7 +375,8 @@ internal class Kit(private val activity: Activity) {
      * Popin de capture, comme DigTube : miniature de l’image enregistrée, dossier, boutons Voir et Partager.
      * La miniature apparaît avec un petit zoom.
      */
-    fun captureBanner(preview: android.graphics.Bitmap, uri: android.net.Uri, folder: String = "Pictures/TikClip", bottom: Int = 24, end: Int = 12) {
+    fun captureBanner(preview: android.graphics.Bitmap, uri: android.net.Uri, folder: String = "Pictures/TikClip", bottom: Int = 24, end: Int = 12,
+                      title: String = "Capture enregistrée", mime: String = "image/png", what: String = "l’image") {
         val banner = row()
         val thumb = ImageView(activity).apply {
             setImageBitmap(preview)
@@ -387,21 +388,21 @@ internal class Kit(private val activity: Activity) {
         val ratio = preview.width.toFloat() / maxOf(1, preview.height)
         banner.addView(thumb, LinearLayout.LayoutParams((dp(64) * ratio).roundToInt().coerceIn(dp(40), dp(100)), dp(64)))
         val copy = column().apply { setPadding(dp(12), 0, dp(4), 0) }
-        copy.addView(label("Capture enregistrée", 14, ink, true))
+        copy.addView(label(title, 14, ink, true))
         copy.addView(label(folder, 12, muted).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE })
         banner.addView(copy, LinearLayout.LayoutParams(0, -2, 1f))
         lateinit var dismiss: () -> Unit
-        banner.addView(roundAction(Glyph.IMAGE, "Voir la capture") {
+        banner.addView(roundAction(if (mime.startsWith("video")) Glyph.PLAY else Glyph.IMAGE, "Voir $what") {
             dismiss()
-            runCatching { activity.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, "image/png")
+            runCatching { activity.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mime)
                 .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
-                .onFailure { android.widget.Toast.makeText(activity, "Aucune appli pour ouvrir l’image.", android.widget.Toast.LENGTH_SHORT).show() }
+                .onFailure { android.widget.Toast.makeText(activity, "Aucune appli pour ouvrir $what.", android.widget.Toast.LENGTH_SHORT).show() }
         }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(8) })
-        banner.addView(roundAction(Glyph.SHARE, "Partager la capture") {
+        banner.addView(roundAction(Glyph.SHARE, "Partager $what") {
             dismiss()
-            val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("image/png")
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType(mime)
                 .putExtra(android.content.Intent.EXTRA_STREAM, uri).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            runCatching { activity.startActivity(android.content.Intent.createChooser(send, "Partager l’image")) }
+            runCatching { activity.startActivity(android.content.Intent.createChooser(send, "Partager $what")) }
         }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(4) })
         dismiss = showBanner(banner, "capture-banner", bottom, 5000, end)
         if (LikeEffect.animate()) {
