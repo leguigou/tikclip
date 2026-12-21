@@ -343,11 +343,11 @@ class DirectActivity : Activity() {
         if(accounts.isNotEmpty()) library.refresh { grid?.let{ libraryUrls=library.clips().map{it.url}; it.sync() } }
         personal=accounts.isNotEmpty() && prefs.getBoolean("personal",false)
         sources=feedSources(personal)
-        savedInstanceState?.getStringArrayList("clips")?.let { clips.addAll(it) }
+        savedInstanceState?.getStringArrayList("clips")?.let { saved -> clips.addAll(saved.filter(::allowed)) }
         savedInstanceState?.getStringArrayList("sources")?.let { sources=it }
         channel=savedInstanceState?.getString("channel")
         liked=savedInstanceState?.getBoolean("liked") ?: false
-        index=savedInstanceState?.getInt("index") ?: 0
+        index=(savedInstanceState?.getInt("index") ?: 0).coerceIn(0,(clips.size-1).coerceAtLeast(0))
         if(savedInstanceState==null && intent.action==Intent.ACTION_SEND) add(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
         window.setDecorFitsSystemWindows(false)
         // Vidéo plein écran, commandes posées dessus comme les Shorts de DigTube.
@@ -415,7 +415,12 @@ class DirectActivity : Activity() {
         pngButton=buttons.railAction(Glyph.CAMERA,"PNG","Enregistrer l’image en PNG"){capture(pngButton)}.first
         chrome.addView(buttons,FrameLayout.LayoutParams(dp(72),-2,Gravity.END or Gravity.BOTTOM).apply{bottomMargin=dp(60)})
         val info=kit.column().apply { setPadding(dp(16),0,0,dp(20)) }
-        number=overlayText(16,true).apply { maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END }
+        number=overlayText(16,true).apply {
+            maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END
+            // Le pseudo ouvre le profil complet du créateur.
+            isFocusable=true
+            setOnClickListener { clips.getOrNull(index)?.let(::author)?.takeIf{it.isNotEmpty()}?.let(::openProfile) }
+        }
         info.addView(number)
         // Légende de la vidéo : les #hashtags ouvrent le fil de ce hashtag ; un toucher sur le texte la déplie.
         caption=overlayText(14).apply {
@@ -592,18 +597,29 @@ class DirectActivity : Activity() {
         if(name.isEmpty() || channels.isFollowed(name))return
         if(rejecting)return
         blocked.block(name)
-        val removed=clips.withIndex().filter{ it.index>index && author(it.value)==name }.map{it.value}
-        clips.removeAll(removed.toSet())
+        mixer.forget(name)
+        // Toutes ses vidéos quittent le fil, avant comme après : le retour en arrière ne les montre plus et le total baisse.
+        val before=clips.subList(0,index).count{ author(it).equals(name,true) }
+        clips.removeAll{ author(it).equals(name,true) && it!=url }
+        index-=before
+        label()
         kit.actionBanner("Profil masqué","@$name ne sera plus proposé","Annuler",Glyph.BACK,{
             blocked.unblock(name); followState()
         },bottom=88,end=84)
         // Effet de refus : pouce qui secoue la tête, photo barrée, vidéo qui s’éteint et glisse vers le bas.
         rejecting=true
-        val at=index
         fr.tikclip.ui.RejectEffect.play(dislike.first,dislike.second,avatarHolder,texture){
             rejecting=false
-            if(isDestroyed || index!=at || clips.getOrNull(at)!=url) return@play
-            if(index<clips.lastIndex) open(index+1) else { advance=true; label(); more() }
+            if(isDestroyed) return@play
+            val at=clips.indexOf(url)
+            if(at<0) return@play
+            clips.removeAt(at)
+            if(index!=at) { if(index>at) index--; label(); return@play }
+            when {
+                clips.isEmpty() -> open(0)
+                at<=clips.lastIndex -> open(at)
+                else -> { stopClip(); index=clips.lastIndex; advance=true; label(); status.text="Chargement des vidéos…"; more() }
+            }
         }
     }
 
@@ -781,7 +797,7 @@ class DirectActivity : Activity() {
 
     /** Vidéos proches de tes goûts (similaires à une vidéo aimée ou vue jusqu’au bout, ou d’un hashtag préféré). */
     private fun mixLinks(host:ViewGroup):List<String>{
-        val source=mixer.next() ?: return emptyList()
+        val source=mixer.next(blocked.names()) ?: return emptyList()
         val feed=when(source){
             is Mixer.Source.Related -> ForYou.related(this,host,source.url)
             is Mixer.Source.Tag -> ForYou.tag(this,host,source.name)
